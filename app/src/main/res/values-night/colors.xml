@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="deckline_primary">#C4A7FF</color>
+    <color name="deckline_on_primary">#382050</color>
+    <color name="deckline_primary_container">#503568</color>
+    <color name="deckline_on_primary_container">#EBDDFF</color>
+    <color name="deckline_surface">#14111B</color>
+    <color name="deckline_on_surface">#EEE9F7</color>
+    <color name="deckline_surface_variant">#211B2C</color>
+    <color name="deckline_on_surface_variant">#CEC3DC</color>
+</resources>

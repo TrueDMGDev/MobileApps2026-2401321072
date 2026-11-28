@@ -22,6 +22,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Dockline"
+rootProject.name = "Deckline"
 include(":app")
- 
