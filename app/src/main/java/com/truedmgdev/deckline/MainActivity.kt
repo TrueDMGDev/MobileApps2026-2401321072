@@ -1,31 +1,62 @@
 package com.truedmgdev.deckline
 
+import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.fragment.NavHostFragment
 import androidx.navigation.ui.setupWithNavController
 import com.truedmgdev.deckline.databinding.ActivityMainBinding
+import com.truedmgdev.deckline.domain.model.ThemeChoice
+import com.truedmgdev.deckline.ui.ImmersiveController
+import com.truedmgdev.deckline.ui.WorkspaceViewModel
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.launch
 
 @AndroidEntryPoint
 class MainActivity : AppCompatActivity() {
+    private val viewModel: WorkspaceViewModel by viewModels()
+    private var immersive: ImmersiveController? = null
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (Build.VERSION.SDK_INT >= 28) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
         val binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
-        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { view, insets ->
-            val bars = insets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
-            )
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-            // The root handles insets for both the content and the bottom bar.
-            WindowInsetsCompat.CONSUMED
+        immersive = ImmersiveController(this, binding.root)
+        val host = supportFragmentManager.findFragmentById(R.id.nav_host) as NavHostFragment
+        binding.navigation.setupWithNavController(host.navController)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.preferences.collect { prefs ->
+                    val mode = when (prefs.theme) {
+                        ThemeChoice.SYSTEM -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+                        ThemeChoice.LIGHT -> AppCompatDelegate.MODE_NIGHT_NO
+                        ThemeChoice.DARK -> AppCompatDelegate.MODE_NIGHT_YES
+                    }
+                    if (delegate.localNightMode != mode) delegate.localNightMode = mode
+                    immersive?.enabled = prefs.immersive
+                }
+            }
         }
-        val navHost = supportFragmentManager.findFragmentById(R.id.nav_host) as NavHostFragment
-        binding.bottomNavigation.setupWithNavController(navHost.navController)
+    }
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) immersive?.apply()
+    }
+    override fun onResume() {
+        super.onResume()
+        immersive?.apply()
     }
 }

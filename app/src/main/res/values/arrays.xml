@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="themes">
+        <item>System</item>
+        <item>Light</item>
+        <item>Dark</item>
+    </string-array>
+    <string-array name="categories">
+        <item>Metric</item>
+        <item>Action</item>
+        <item>Media</item>
+    </string-array>
+    <string-array name="metrics">
+        <item>CPU utilization</item>
+        <item>CPU temperature</item>
+        <item>GPU utilization</item>
+        <item>GPU temperature</item>
+        <item>RAM utilization</item>
+        <item>VRAM utilization</item>
+        <item>Network download</item>
+        <item>Network upload</item>
+    </string-array>
+    <string-array name="presentations">
+        <item>Numeric</item>
+        <item>Progress bar</item>
+        <item>Gauge</item>
+        <item>Line graph</item>
+    </string-array>
+    <string-array name="icons">
+        <item>Terminal</item>
+        <item>Game</item>
+        <item>Lock</item>
+        <item>Folder</item>
+        <item>Music</item>
+        <item>Power</item>
+    </string-array>
+    <string-array name="accents">
+        <item>Lavender</item>
+        <item>Blue</item>
+        <item>Green</item>
+        <item>Amber</item>
+        <item>Pink</item>
+        <item>Gray</item>
+    </string-array>
+    <string-array name="sizes">
+        <item>Compact</item>
+        <item>Full width</item>
+    </string-array>
+</resources>

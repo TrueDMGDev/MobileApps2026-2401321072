@@ -1,0 +1,224 @@
+package com.truedmgdev.deckline.ui
+
+import android.app.Dialog
+import android.os.Bundle
+import android.widget.ArrayAdapter
+import androidx.core.view.isVisible
+import androidx.core.widget.doAfterTextChanged
+import androidx.fragment.app.DialogFragment
+import androidx.fragment.app.viewModels
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.textfield.MaterialAutoCompleteTextView
+import com.truedmgdev.deckline.R
+import com.truedmgdev.deckline.databinding.DialogEditorBinding
+import com.truedmgdev.deckline.domain.InputField
+import com.truedmgdev.deckline.domain.InputReason
+import com.truedmgdev.deckline.domain.model.EditorDraft
+import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.launch
+
+@AndroidEntryPoint
+class EditorDialog : DialogFragment() {
+    private val viewModel: EditorViewModel by viewModels()
+    private var binding: DialogEditorBinding? = null
+    private var rendering = false
+    override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
+        val b = DialogEditorBinding.inflate(layoutInflater)
+        binding = b
+        fun update(change: (EditorDraft) -> EditorDraft) {
+            if (!rendering) viewModel.draft.value?.let { viewModel.update(change(it)) }
+        }
+        b.inputTitle.doAfterTextChanged { value -> update { it.copy(title = value.toString()) } }
+        b.inputHost.doAfterTextChanged { value -> update { it.copy(host = value.toString()) } }
+        b.inputPort.doAfterTextChanged { value -> update { it.copy(port = value.toString()) } }
+        b.inputReference.doAfterTextChanged { value ->
+            update { it.copy(reference = value.toString()) }
+        }
+        b.inputGpu.doAfterTextChanged { value -> update { it.copy(gpuId = value.toString()) } }
+        fun choice(
+            view: MaterialAutoCompleteTextView,
+            array: Int,
+            change: (EditorDraft, Int) -> EditorDraft
+        ) {
+            view.setAdapter(
+                ArrayAdapter(
+                    requireContext(),
+                    android.R.layout.simple_dropdown_item_1line,
+                    resources.getStringArray(array)
+                )
+            )
+            view.setOnClickListener { view.showDropDown() }
+            view.setOnItemClickListener { _, _, index, _ -> update { change(it, index) } }
+        }
+        choice(b.inputCategory, R.array.categories) { d, n -> d.copy(category = n, reference = "") }
+        choice(b.inputMetric, R.array.metrics) { d, n -> d.copy(metric = n) }
+        choice(b.inputPresentation, R.array.presentations) { d, n -> d.copy(presentation = n) }
+        choice(b.inputIcon, R.array.icons) { d, n -> d.copy(icon = n) }
+        choice(b.inputAccent, R.array.accents) { d, n -> d.copy(accent = n) }
+        choice(b.inputSize, R.array.sizes) { d, n -> d.copy(fullWidth = n == 1) }
+        b.showVolume.setOnCheckedChangeListener { _, checked ->
+            update { it.copy(volume = checked) }
+        }
+        val kind = requireArguments().getString("kind")
+        val label =
+            getString(
+                when (kind) {
+                    "device" -> R.string.devices
+                    "dashboard" -> R.string.dashboard
+                    else -> R.string.add_widget
+                }
+            )
+        observeEditor()
+        return MaterialAlertDialogBuilder(
+            requireContext()
+        ).setTitle(getString(R.string.editor_title, label))
+            .setView(
+                b.root
+            ).setNegativeButton(
+                R.string.cancel,
+                null
+            ).setPositiveButton(R.string.save, null).create()
+    }
+    override fun onStart() {
+        super.onStart()
+        (dialog as? androidx.appcompat.app.AlertDialog)?.getButton(
+            Dialog.BUTTON_POSITIVE
+        )?.setOnClickListener {
+            viewModel.save()
+        }
+    }
+    private fun observeEditor() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch { viewModel.draft.collect { it?.let(::render) } }
+                launch {
+                    viewModel.status.collect { status ->
+                        if (status.saved) {
+                            dismiss()
+                            return@collect
+                        }
+                        binding?.let { b ->
+                            (dialog as? androidx.appcompat.app.AlertDialog)?.getButton(
+                                Dialog.BUTTON_POSITIVE
+                            )?.isEnabled =
+                                !status.busy && viewModel.draft.value != null
+                            val error = status.inputError
+                            val field =
+                                getString(
+                                    when (error?.field) {
+                                        InputField.HOST -> R.string.host
+                                        InputField.PORT -> R.string.port
+                                        InputField.REFERENCE -> R.string.action_reference
+                                        else -> R.string.field_title
+                                    }
+                                )
+                            b.error.text =
+                                if (error ==
+                                    null
+                                ) {
+                                    getString(R.string.storage_error)
+                                } else {
+                                    when (error.reason) {
+                                        InputReason.REQUIRED -> getString(
+                                            R.string.error_required,
+                                            field
+                                        )
+
+                                        InputReason.TOO_LONG -> getString(
+                                            R.string.error_too_long,
+                                            field
+                                        )
+
+                                        InputReason.INVALID_HOST -> getString(R.string.error_host)
+
+                                        InputReason.INVALID_PORT -> getString(R.string.error_port)
+
+                                        InputReason.INVALID_REFERENCE -> getString(
+                                            R.string.error_reference
+                                        )
+
+                                        InputReason.UNSUPPORTED -> getString(
+                                            R.string.error_unsupported
+                                        )
+                                    }
+                                }
+                            b.error.isVisible = status.failure || error != null
+                        }
+                    }
+                }
+            }
+        }
+    }
+    private fun render(d: EditorDraft) {
+        val b = binding ?: return
+        rendering = true
+        fun text(view: android.widget.EditText, value: String) {
+            if (view.text.toString() !=
+                value
+            ) {
+                view.setText(value)
+            }
+        }
+        text(b.inputTitle, d.title)
+        text(b.inputHost, d.host)
+        text(b.inputPort, d.port)
+        text(b.inputReference, d.reference)
+        text(b.inputGpu, d.gpuId)
+        fun choice(view: MaterialAutoCompleteTextView, array: Int, index: Int) {
+            view.setText(resources.getStringArray(array)[index], false)
+        }
+        choice(b.inputCategory, R.array.categories, d.category)
+        choice(b.inputMetric, R.array.metrics, d.metric)
+        choice(b.inputPresentation, R.array.presentations, d.presentation)
+        choice(b.inputIcon, R.array.icons, d.icon)
+        choice(b.inputAccent, R.array.accents, d.accent)
+        choice(b.inputSize, R.array.sizes, if (d.fullWidth) 1 else 0)
+        val widget = d.kind == "widget"
+        b.hostLayout.isVisible = d.kind == "device"
+        b.portLayout.isVisible = d.kind == "device"
+        b.categoryLayout.isVisible = widget
+        b.sizeLayout.isVisible = widget
+        b.metricLayout.isVisible = widget && d.category == 0
+        b.presentationLayout.isVisible =
+            widget && d.category == 0
+        b.gpuLayout.isVisible = widget && d.category == 0 && d.metric in listOf(2, 3, 5)
+        b.iconLayout.isVisible = widget && d.category == 1
+        b.accentLayout.isVisible =
+            widget && d.category == 1
+        b.referenceLayout.isVisible = widget && d.category != 0
+        b.referenceLayout.setHint(
+            if (d.category ==
+                2
+            ) {
+                R.string.player_reference
+            } else {
+                R.string.action_reference
+            }
+        )
+        b.showVolume.isVisible = widget && d.category == 2
+        b.showVolume.isChecked = d.volume
+        rendering = false
+        (dialog as? androidx.appcompat.app.AlertDialog)?.getButton(
+            Dialog.BUTTON_POSITIVE
+        )?.isEnabled =
+            !viewModel.status.value.busy
+    }
+    override fun onDestroyView() {
+        binding = null
+        super.onDestroyView()
+    }
+    companion object {
+        fun create(kind: String, id: String? = null, parentId: String? = null) =
+            EditorDialog().apply {
+                arguments =
+                    Bundle().apply {
+                        putString("kind", kind)
+                        putString("itemId", id)
+                        putString("parentId", parentId)
+                    }
+            }
+    }
+}

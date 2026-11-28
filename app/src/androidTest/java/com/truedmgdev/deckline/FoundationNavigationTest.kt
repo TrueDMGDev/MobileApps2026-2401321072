@@ -2,6 +2,7 @@ package com.truedmgdev.deckline
 
 import android.content.res.Configuration
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.Espresso.pressBack
@@ -11,6 +12,9 @@ import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
 import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.truedmgdev.deckline.domain.model.ThemeChoice
+import com.truedmgdev.deckline.domain.model.UserPreferences
+import com.truedmgdev.deckline.ui.WorkspaceViewModel
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -20,42 +24,109 @@ class FoundationNavigationTest {
     @Test
     fun navigationAndRecreationPreserveSelectedScreen() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            assertScreen(R.string.dashboard, R.string.dashboard_description)
+            prepareDecklineWindow(scenario)
+            assertScreen(R.string.dashboard, R.string.offline_status)
             onView(withId(R.id.deck)).perform(click())
-            assertScreen(R.string.deck, R.string.deck_description)
+            assertScreen(R.string.deck, R.string.offline_status)
             onView(withId(R.id.devices)).perform(click())
-            assertScreen(R.string.devices, R.string.devices_description)
+            assertScreen(R.string.devices, R.string.offline_status)
             onView(withId(R.id.settings)).perform(click())
-            assertScreen(R.string.settings, R.string.settings_description)
-            onView(withId(R.id.app_version)).check(matches(withText("Version 0.1.0 (1)")))
+            assertScreen(R.string.settings, R.string.appearance_settings)
+            onView(withId(R.id.app_version)).check(matches(withText("Version 0.2.0 (1)")))
             scenario.recreate()
-            assertScreen(R.string.settings, R.string.settings_description)
+            assertScreen(R.string.settings, R.string.appearance_settings)
             pressBack()
-            assertScreen(R.string.dashboard, R.string.dashboard_description)
+            assertScreen(R.string.dashboard, R.string.offline_status)
         }
     }
 
     @Test
     fun screensRenderInLightAndDarkMode() {
-        for (mode in listOf(
-            AppCompatDelegate.MODE_NIGHT_NO,
-            AppCompatDelegate.MODE_NIGHT_YES
-        )) {
-            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-                scenario.onActivity { it.delegate.localNightMode = mode }
-                assertScreen(R.string.dashboard, R.string.dashboard_description)
-                onView(withId(R.id.settings)).perform(click())
-                assertScreen(R.string.settings, R.string.settings_description)
-                scenario.onActivity {
-                    val expected = if (mode == AppCompatDelegate.MODE_NIGHT_YES) {
-                        Configuration.UI_MODE_NIGHT_YES
-                    } else {
-                        Configuration.UI_MODE_NIGHT_NO
+        var original: UserPreferences? = null
+        try {
+            for (mode in listOf(
+                AppCompatDelegate.MODE_NIGHT_NO,
+                AppCompatDelegate.MODE_NIGHT_YES
+            )) {
+                ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                    prepareDecklineWindow(scenario)
+                    awaitUi {
+                        scenario.onActivity {
+                            val vm = ViewModelProvider(
+                                it
+                            )[WorkspaceViewModel::class.java]
+                            org.junit.Assert.assertFalse(vm.state.value.loading)
+                            if (original == null) original = vm.preferences.value
+                        }
                     }
-                    assertEquals(
-                        expected,
-                        it.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
-                    )
+                    val theme = if (mode ==
+                        AppCompatDelegate.MODE_NIGHT_YES
+                    ) {
+                        ThemeChoice.DARK
+                    } else {
+                        ThemeChoice.LIGHT
+                    }
+                    scenario.onActivity {
+                        ViewModelProvider(
+                            it
+                        )[WorkspaceViewModel::class.java].appearance(
+                            true,
+                            theme
+                        )
+                    }
+                    awaitUi {
+                        scenario.onActivity {
+                            assertEquals(
+                                theme,
+                                ViewModelProvider(
+                                    it
+                                )[WorkspaceViewModel::class.java].preferences.value.theme
+                            )
+                        }
+                    }
+                    assertScreen(R.string.dashboard, R.string.offline_status)
+                    onView(withId(R.id.settings)).perform(click())
+                    assertScreen(R.string.settings, R.string.appearance_settings)
+                    awaitUi {
+                        scenario.onActivity {
+                            val expected = if (mode ==
+                                AppCompatDelegate.MODE_NIGHT_YES
+                            ) {
+                                Configuration.UI_MODE_NIGHT_YES
+                            } else {
+                                Configuration.UI_MODE_NIGHT_NO
+                            }
+                            assertEquals(
+                                expected,
+                                it.resources.configuration.uiMode and
+                                    Configuration.UI_MODE_NIGHT_MASK
+                            )
+                        }
+                    }
+                }
+            }
+        } finally {
+            original?.let { prefs ->
+                ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                    prepareDecklineWindow(scenario)
+                    scenario.onActivity {
+                        ViewModelProvider(
+                            it
+                        )[WorkspaceViewModel::class.java].appearance(
+                            prefs.immersive,
+                            prefs.theme
+                        )
+                    }
+                    awaitUi {
+                        scenario.onActivity {
+                            assertEquals(
+                                prefs.theme,
+                                ViewModelProvider(
+                                    it
+                                )[WorkspaceViewModel::class.java].preferences.value.theme
+                            )
+                        }
+                    }
                 }
             }
         }

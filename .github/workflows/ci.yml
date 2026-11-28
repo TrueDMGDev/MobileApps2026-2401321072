@@ -29,7 +29,7 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-37.0 build-tools;36.0.0'
       - name: Build, unit tests, lint, style and compile UI tests
-        run: ./gradlew --no-daemon assembleDebug testDebugUnitTest lintDebug ktlintCheck assembleDebugAndroidTest
+        run: ./gradlew --no-daemon assembleDebug testDebugUnitTest logicCoverage lintDebug ktlintCheck assembleDebugAndroidTest
       - name: Save Android reports and debug APKs
         if: always()
         uses: actions/upload-artifact@v7
