@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<navigation xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/main_navigation"
+    app:startDestination="@id/dashboard">
+
+    <fragment
+        android:id="@+id/dashboard"
+        android:name="com.truedmgdev.deckline.ui.dashboard.DashboardFragment"
+        android:label="@string/dashboard" />
+    <fragment
+        android:id="@+id/deck"
+        android:name="com.truedmgdev.deckline.ui.deck.DeckFragment"
+        android:label="@string/deck" />
+    <fragment
+        android:id="@+id/devices"
+        android:name="com.truedmgdev.deckline.ui.devices.DevicesFragment"
+        android:label="@string/devices" />
+    <fragment
+        android:id="@+id/settings"
+        android:name="com.truedmgdev.deckline.ui.settings.SettingsFragment"
+        android:label="@string/settings" />
+</navigation>
