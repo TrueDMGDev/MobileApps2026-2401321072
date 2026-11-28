@@ -1,5 +1,6 @@
 <resources>
     <style name="Theme.Deckline" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="materialButtonStyle">@style/Deckline.FilledButton</item>
         <item name="colorPrimary">@color/deckline_primary</item>
         <item name="colorOnPrimary">@color/deckline_on_primary</item>
         <item name="colorPrimaryContainer">@color/deckline_primary_container</item>
