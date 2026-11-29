@@ -14,14 +14,18 @@ import androidx.navigation.fragment.NavHostFragment
 import androidx.navigation.ui.setupWithNavController
 import com.truedmgdev.deckline.databinding.ActivityMainBinding
 import com.truedmgdev.deckline.domain.model.ThemeChoice
+import com.truedmgdev.deckline.ui.ConnectionViewModel
 import com.truedmgdev.deckline.ui.ImmersiveController
 import com.truedmgdev.deckline.ui.WorkspaceViewModel
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 @AndroidEntryPoint
 class MainActivity : AppCompatActivity() {
     private val viewModel: WorkspaceViewModel by viewModels()
+    private val connection: ConnectionViewModel by viewModels()
     private var immersive: ImmersiveController? = null
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -39,6 +43,11 @@ class MainActivity : AppCompatActivity() {
         binding.navigation.setupWithNavController(host.navController)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    viewModel.state.map {
+                        it.selection.device
+                    }.distinctUntilChanged().collect { connection.repository.select(it) }
+                }
                 viewModel.preferences.collect { prefs ->
                     val mode = when (prefs.theme) {
                         ThemeChoice.SYSTEM -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
@@ -54,6 +63,14 @@ class MainActivity : AppCompatActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) immersive?.apply()
+    }
+    override fun onStart() {
+        super.onStart()
+        connection.repository.foreground(true)
+    }
+    override fun onStop() {
+        connection.repository.foreground(false)
+        super.onStop()
     }
     override fun onResume() {
         super.onResume()

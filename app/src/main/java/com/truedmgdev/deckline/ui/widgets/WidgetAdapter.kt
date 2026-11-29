@@ -17,6 +17,20 @@ class WidgetAdapter(private val action: (Widget, RecordAction) -> Unit) :
         override fun areItemsTheSame(oldItem: Widget, newItem: Widget) = oldItem.id == newItem.id
         override fun areContentsTheSame(oldItem: Widget, newItem: Widget) = oldItem == newItem
     }) {
+    var telemetry = com.truedmgdev.deckline.data.remote.ConnectionState()
+        set(value) {
+            field = value
+            notifyItemRangeChanged(0, itemCount, "telemetry")
+        }
+    override fun onBindViewHolder(holder: Holder, position: Int, payloads: MutableList<Any>) {
+        if (payloads.isNotEmpty() &&
+            payloads.all { it == "telemetry" }
+        ) {
+            WidgetRenderer.telemetry(holder.binding, getItem(position), telemetry)
+        } else {
+            onBindViewHolder(holder, position)
+        }
+    }
     var editing = false
         set(value) {
             if (field !=
@@ -33,6 +47,7 @@ class WidgetAdapter(private val action: (Widget, RecordAction) -> Unit) :
         val widget = getItem(position)
         with(holder.binding) {
             WidgetRenderer.render(this, widget)
+            WidgetRenderer.telemetry(this, widget, telemetry)
             editor.isVisible = editing
             edit.isEnabled = widget.config != WidgetConfig.Unsupported
             up.isEnabled = position > 0

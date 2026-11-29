@@ -15,10 +15,13 @@ android {
         applicationId = "com.truedmgdev.deckline"
         minSdk = 24
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Human pairing must be invoked explicitly with adb, outside unattended test runs.
+        testInstrumentationRunnerArguments["notClass"] =
+            "com.truedmgdev.deckline.LanAcceptanceTest"
     }
 
     buildTypes {
@@ -47,6 +50,8 @@ dependencies {
     implementation(libs.material)
     implementation(libs.androidx.datastore)
     implementation(libs.gson)
+    implementation(libs.okhttp)
+    implementation(libs.retrofit)
     implementation(libs.androidx.recyclerview)
     implementation(libs.androidx.navigation.fragment)
     implementation(libs.androidx.navigation.ui)
@@ -94,6 +99,7 @@ tasks.register<JacocoReport>("logicCoverage") {
             include(
                 "com/truedmgdev/deckline/domain/**",
                 "com/truedmgdev/deckline/data/**",
+                "com/truedmgdev/deckline/security/**",
                 "com/truedmgdev/deckline/ui/*ViewModel*",
                 "com/truedmgdev/deckline/ui/settings/*ViewModel*"
             )

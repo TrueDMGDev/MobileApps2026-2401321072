@@ -5,6 +5,9 @@ import android.graphics.Color
 import androidx.core.view.isVisible
 import com.google.android.material.color.MaterialColors
 import com.truedmgdev.deckline.R
+import com.truedmgdev.deckline.data.remote.ConnectionState
+import com.truedmgdev.deckline.data.remote.Metrics
+import com.truedmgdev.deckline.data.remote.Observation
 import com.truedmgdev.deckline.databinding.ItemWidgetBinding
 import com.truedmgdev.deckline.domain.model.MetricStyle
 import com.truedmgdev.deckline.domain.model.Widget
@@ -15,6 +18,7 @@ object WidgetRenderer {
         val context = b.root.context
         b.title.text = widget.title
         b.unavailable.isVisible = widget.config !is WidgetConfig.Action
+        b.status.isVisible = widget.config !is WidgetConfig.Metric
         b.metricVisual.isVisible = false
         b.action.isVisible = false
         b.media.isVisible = false
@@ -69,6 +73,28 @@ object WidgetRenderer {
             }
 
             WidgetConfig.Unsupported -> b.detail.setText(R.string.unsupported_widget)
+        }
+    }
+    fun telemetry(b: ItemWidgetBinding, widget: Widget, state: ConnectionState) {
+        val config = widget.config as? WidgetConfig.Metric ?: return
+        val reading = Metrics.reading(config, state.sample.takeUnless { state.stale })
+        val formatted = Metrics.formatted(reading) ?: b.root.context.getString(R.string.unavailable)
+        b.unavailable.text = formatted
+        b.unavailable.contentDescription = "${widget.title}: $formatted"
+        val observations = state.history.map {
+            Observation(it.timestamp, Metrics.reading(config, it).value)
+        }
+        b.metricVisual.update(reading, observations)
+        if (config.style == MetricStyle.GAUGE || config.style == MetricStyle.GRAPH ||
+            (config.style == MetricStyle.BAR && !reading.percentage && reading.maximum != null)
+        ) {
+            val maximum =
+                reading.maximum ?: maxOf(observations.maxOfOrNull { it.value ?: 0.0 } ?: 0.0, 1.0)
+            b.detail.text = b.root.context.getString(
+                R.string.range_reference,
+                b.root.resources.getStringArray(R.array.metrics)[config.key.ordinal],
+                Metrics.formatted(reading.copy(value = maximum))
+            )
         }
     }
 }

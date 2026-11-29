@@ -15,7 +15,7 @@
             android:id="@+id/screen_title"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:textAppearance="@style/Deckline.Heading" />
+            android:textAppearance="?attr/textAppearanceTitleMedium" />
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -44,7 +44,8 @@
                 style="@style/Deckline.Button"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="@string/manage_dashboards" />
+                android:text="@string/more"
+                android:contentDescription="@string/manage_dashboards" />
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/edit_mode"
                 style="@style/Deckline.Button"

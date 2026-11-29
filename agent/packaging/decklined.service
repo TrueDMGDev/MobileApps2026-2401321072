@@ -1,0 +1,15 @@
+# Optional user service template. Review paths; do not install/enable automatically.
+[Unit]
+Description=Deckline telemetry agent
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/decklined serve
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+UMask=0077
+
+[Install]
+WantedBy=default.target

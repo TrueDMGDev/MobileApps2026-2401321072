@@ -1,4 +1,4 @@
-// Package config validates local startup options. M0 does not open a listener.
+// Package config validates nonsecret local startup options.
 package config
 
 import (
@@ -9,7 +9,7 @@ import (
 	"unicode/utf8"
 )
 
-// Config contains nonsecret options only. Credentials and action definitions are not part of M0.
+// Config contains nonsecret options only. Credentials are kept separately in a private per-user directory.
 type Config struct {
 	Name          string
 	ListenAddress string
