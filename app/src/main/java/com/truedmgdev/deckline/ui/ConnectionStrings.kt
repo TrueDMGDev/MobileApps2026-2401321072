@@ -5,6 +5,10 @@ import com.truedmgdev.deckline.data.remote.ConnectionStatus
 import com.truedmgdev.deckline.data.remote.FailureKind
 
 fun ConnectionStatus.label(): Int = when (this) {
+    ConnectionStatus.RELAY_DENIED -> R.string.relay_denied
+    ConnectionStatus.AGENT_OFFLINE -> R.string.relay_offline
+    ConnectionStatus.RELAY_BUSY -> R.string.relay_busy
+    ConnectionStatus.RELAY_UNREACHABLE -> R.string.relay_unreachable
     ConnectionStatus.UNPAIRED -> R.string.connection_unpaired
     ConnectionStatus.DISCONNECTED -> R.string.connection_disconnected
     ConnectionStatus.CONNECTING -> R.string.connection_connecting
@@ -21,6 +25,10 @@ fun ConnectionStatus.label(): Int = when (this) {
     ConnectionStatus.UNREACHABLE -> R.string.connection_unreachable
 }
 fun FailureKind.label(): Int = when (this) {
+    FailureKind.RELAY_DENIED -> R.string.relay_denied
+    FailureKind.AGENT_OFFLINE -> R.string.relay_offline
+    FailureKind.RELAY_BUSY -> R.string.relay_busy
+    FailureKind.RELAY_UNREACHABLE -> R.string.relay_unreachable
     FailureKind.AUTHENTICATION -> R.string.connection_authentication
     FailureKind.CERTIFICATE, FailureKind.IDENTITY -> R.string.connection_certificate
     FailureKind.INCOMPATIBLE_API -> R.string.connection_api

@@ -34,7 +34,7 @@ class PairingTest {
         assertEquals("Fixture", q.name)
         assertEquals(listOf("https://127.0.0.1:8443/"), q.endpoints)
         assertEquals(now + 120000, q.expiresAt)
-        rejected(fixture().replace("\"version\":1", "\"version\":2"), EnrollmentProblem.VERSION)
+        rejected(fixture().replace("\"version\":1", "\"version\":3"), EnrollmentProblem.VERSION)
         rejected(
             fixture().replace((now + 120000).toString(), now.toString()),
             EnrollmentProblem.EXPIRED

@@ -6,10 +6,14 @@ import com.truedmgdev.deckline.data.local.DecklineDatabase
 import com.truedmgdev.deckline.data.local.DeviceEntity
 import com.truedmgdev.deckline.data.local.WidgetConfigCodec
 import com.truedmgdev.deckline.data.local.WidgetEntity
+import com.truedmgdev.deckline.data.security.CredentialStore
 import com.truedmgdev.deckline.domain.InputField
 import com.truedmgdev.deckline.domain.Validation
+import com.truedmgdev.deckline.domain.model.ConnectionMode
 import com.truedmgdev.deckline.domain.model.Dashboard
 import com.truedmgdev.deckline.domain.model.Device
+import com.truedmgdev.deckline.domain.model.Endpoint
+import com.truedmgdev.deckline.domain.model.RelayEndpoint
 import com.truedmgdev.deckline.domain.model.Widget
 import com.truedmgdev.deckline.domain.model.WidgetConfig
 import com.truedmgdev.deckline.domain.model.Workspace
@@ -22,7 +26,7 @@ import kotlinx.coroutines.flow.map
 
 class LocalWorkspaceRepository @Inject constructor(
     private val database: DecklineDatabase,
-    private val credentials: com.truedmgdev.deckline.data.security.CredentialStore? = null
+    private val credentials: CredentialStore? = null
 ) : WorkspaceRepository {
     private val dao = database.workspaceDao()
     override val workspace = dao.observeWorkspace().map { rows ->
@@ -32,7 +36,7 @@ class LocalWorkspaceRepository @Inject constructor(
                     d.id, d.name, d.host, d.port, d.agentId, d.fingerprint, d.agentName,
                     d.hardware, d.credentialKind, d.lastConnected,
                     it.endpoints.map { e ->
-                        com.truedmgdev.deckline.domain.model.Endpoint(
+                        Endpoint(
                             e.id,
                             e.host,
                             e.port,
@@ -41,7 +45,22 @@ class LocalWorkspaceRepository @Inject constructor(
                             e.transport,
                             e.verified
                         )
-                    }
+                    },
+                    it.relays.map { r ->
+                        RelayEndpoint(
+                            r.id,
+                            r.url,
+                            r.route,
+                            r.tlsEndpoint,
+                            r.verified,
+                            r.priority
+                        )
+                    },
+                    runCatching {
+                        ConnectionMode.valueOf(
+                            d.connectionMode
+                        )
+                    }.getOrDefault(ConnectionMode.AUTO)
                 )
             }
         }
@@ -88,7 +107,10 @@ class LocalWorkspaceRepository @Inject constructor(
                 dao.insertDevice(item)
             } else {
                 val same = old.host == item.host && old.port == item.port
-                if (!same) dao.clearEndpoints(item.id)
+                if (!same) {
+                    dao.clearEndpoints(item.id)
+                    dao.clearRelays(item.id)
+                }
                 dao.updateDevice(if (same) old.copy(name = item.name, updatedAt = now) else item)
             }
             item.id

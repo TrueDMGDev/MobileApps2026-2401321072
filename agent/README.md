@@ -1,6 +1,6 @@
 # decklined
 
-Regular-user Linux telemetry agent, version 0.4.0. Build from this directory:
+Regular-user Linux telemetry agent, version 0.5.1. Build from this directory:
 
 ```sh
 go build -o ./bin/decklined ./cmd/decklined
@@ -8,7 +8,15 @@ go build -o ./bin/decklined ./cmd/decklined
 ./bin/decklined --check-config
 ```
 
-No listener starts implicitly. Provision locally in your own private terminal:
+Start with the [onboarding and complete CLI guide](ONBOARDING.md). Recommended setup:
+
+```sh
+./bin/decklined setup
+./bin/decklined doctor --offline
+./bin/decklined serve
+```
+
+No listener starts implicitly. Advanced compatible provisioning:
 
 ```sh
 ./bin/decklined init --name 'My computer'
@@ -40,13 +48,14 @@ Provisioning creates an ECDSA P-256 self-signed certificate, private key, stable
 and a 32-byte cryptographically random URL-safe token. State directories are 0700;
 files are 0600, owner checked, and symbolic links/special files are rejected.
 Certificates last one year and cover localhost, loopback, and the explicit LAN IP.
-The full SHA-256 fingerprint and token appear only on explicit provisioning/rotation.
+The full SHA-256 fingerprint is public. Legacy tokens require explicit
+`--show-legacy-token` in a private terminal; `init` otherwise disables legacy access.
 Keep the token out of logs, screenshots, shell arguments, Git and chat. The agent
 persists only its SHA-256 hash. Compare the entire local fingerprint with Android
 before entering the token; a network-provided fingerprint alone proves no identity.
 
 ```sh
-./bin/decklined rotate-token  # invalidates the old token; shows the new one locally
+./bin/decklined rotate-token --show-legacy-token  # private terminal only
 ./bin/decklined revoke-token  # disables legacy shared access only
 ```
 
@@ -56,8 +65,13 @@ Start the explicitly configured agent, then in your own **private interactive
 terminal**, run (adapt the address and state directory to your provisioned state):
 
 ```sh
-./bin/decklined pair --endpoint https://192.168.1.10:8765
+./bin/decklined pair
 ```
+
+With no endpoint argument, the configured primary listener is selected automatically.
+`--endpoint https://IP:PORT` remains an optional override for another configured listener.
+IPv6 and additional listeners retain certificate/SAN validation. The updated CLI also
+resolves the default before contacting an older running 0.5.1 agent.
 
 The protected local Unix socket verifies that the agent is running with that state.
 The terminal displays a QR for 120 seconds and refuses redirected output. Maximize
@@ -130,3 +144,15 @@ go build ./cmd/decklined
 
 CI retains `go test -race`; SteamOS may lack the C headers needed to run it locally.
 Do not install system packages or change the immutable filesystem to bypass that.
+
+## Optional relay (M3.2)
+
+See [secure onboarding](ONBOARDING.md) for operator invitations and stdin redemption.
+The advanced [relay setup](../relay/README.md) retains local operator registration, protected bundle transfer,
+agent configuration, QR v2 enrollment and direct/relay selection. Configuration never opens a
+new agent inbound port. The connector starts only after this process owns its configured API
+listeners, reconnects with jittered backoff and leaves local telemetry independent of the relay.
+The relay cannot terminate agent TLS or issue operational client credentials. `pair --direct-only`
+retains QR v1 compatibility. [Protocol and limits](../relay/PROTOCOL.md) and [manual LXC/NPM
+instructions](../relay/packaging/MANUAL-LXC.md) distinguish implementation from public deployment.
+Build agent and relay from the same checkout because agent/go.mod uses a local module replace.

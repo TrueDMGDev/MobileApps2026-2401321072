@@ -20,6 +20,8 @@ import (
 const MaxClients = 32
 
 var ErrEnrollment = errors.New("enrollment rejected: expired, canceled, already used or invalid; generate a new QR locally")
+var ErrPairingEndpoint = errors.New("pairing endpoint must be https:// followed by a configured concrete listener; omit --endpoint to use the primary listener")
+var ErrPairingLimit = errors.New("four live pairing sessions exist; cancel a running pair command with Ctrl+C or wait up to 120 seconds, then retry")
 
 type Endpoint struct {
 	URL       string `json:"url"`
@@ -38,6 +40,8 @@ type Pairing struct {
 	SessionID   string     `json:"sessionId"`
 	Secret      string     `json:"secret"`
 	ExpiresAt   int64      `json:"expiresAt"`
+	TLSEndpoint string     `json:"tlsEndpoint,omitempty"`
+	Relay       *PairRelay `json:"relay,omitempty"`
 }
 type Client struct {
 	ID         string `json:"id"`
@@ -125,9 +129,12 @@ func (s Store) CreatePairing(endpoint string, now time.Time) (Pairing, error) {
 		return out, e
 	}
 	// Only advertise the actual configured listener. Additional names/addresses require explicit reprovisioning.
+	if endpoint == "" {
+		endpoint = "https://" + c.Listen + "/"
+	}
 	u, e := url.Parse(endpoint)
-	if e != nil || u.Scheme != "https" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") || !configured(c, u.Host) {
-		return out, errors.New("--endpoint must be https:// followed by the provisioned concrete listen address")
+	if e != nil || u.Scheme != "https" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.RawPath != "" || u.Opaque != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") || !configured(c, u.Host) {
+		return out, ErrPairingEndpoint
 	}
 	finger, e := s.Fingerprint()
 	if e != nil {
@@ -150,13 +157,13 @@ func (s Store) CreatePairing(endpoint string, now time.Time) (Pairing, error) {
 			}
 		}
 		if len(live) >= 4 {
-			return errors.New("four active pairing sessions already exist; cancel one or wait for expiry")
+			return ErrPairingLimit
 		}
 		r.Sessions = append(live, Session{id, hash(secret), expires})
 		return s.persist(r)
 	})
 	if e == nil {
-		out = Pairing{"deckline-pair", 1, c.ID, c.Name, []Endpoint{{"https://" + u.Host + "/", "Direct", "direct"}}, finger, id, secret, expires}
+		out = Pairing{Protocol: "deckline-pair", Version: 1, AgentID: c.ID, Name: c.Name, Endpoints: []Endpoint{{"https://" + u.Host + "/", "Direct", "direct"}}, Fingerprint: finger, SessionID: id, Secret: secret, ExpiresAt: expires}
 	}
 	return out, e
 }

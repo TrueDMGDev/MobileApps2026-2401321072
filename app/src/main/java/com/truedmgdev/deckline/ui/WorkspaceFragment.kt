@@ -127,7 +127,14 @@ abstract class WorkspaceFragment(private val actionsOnly: Boolean) :
                             if (state.stale && state.sample != null) {
                                 getString(R.string.telemetry_stale)
                             } else {
-                                state.transport?.let {
+                                (
+                                    state.transport?.let {
+                                        it +
+                                            state.connectionPath?.let { path ->
+                                                " · $path"
+                                            }.orEmpty()
+                                    }
+                                    )?.let {
                                     getString(
                                         R.string.connection_summary,
                                         getString(state.status.label()),

@@ -19,7 +19,9 @@ import androidx.navigation.fragment.findNavController
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.truedmgdev.deckline.R
+import com.truedmgdev.deckline.data.remote.ConnectionStatus
 import com.truedmgdev.deckline.databinding.FragmentDevicesBinding
+import com.truedmgdev.deckline.domain.model.ConnectionMode
 import com.truedmgdev.deckline.domain.model.Device
 import com.truedmgdev.deckline.ui.ConnectionViewModel
 import com.truedmgdev.deckline.ui.EditorDialog
@@ -90,7 +92,7 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
                 R.string.device_information,
                 R.string.endpoints,
                 R.string.open_workspace,
-                R.string.scan_qr
+                R.string.scan_qr, R.string.connection_mode
             )
         val popup = PopupMenu(requireContext(), anchor)
         labels.forEachIndexed { index, label -> popup.menu.add(0, index, index, label) }
@@ -120,9 +122,19 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
                     }
                 }
 
-                1 -> withPermission {
-                    viewModel.selectDevice(device.id)
-                    connection.repository.connect(device)
+                1 -> {
+                    val action = {
+                        viewModel.selectDevice(device.id)
+                        connection.repository.connect(device)
+                    }
+                    if (connection.repository.canUseRelay(
+                            device
+                        )
+                    ) {
+                        action()
+                    } else {
+                        withPermission(action)
+                    }
                 }
 
                 2 -> connection.repository.disconnect()
@@ -136,6 +148,25 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
                         ->
                         connection.repository.unpair(device)
                     }.show()
+
+                9 -> MaterialAlertDialogBuilder(requireContext()).setTitle(R.string.connection_mode)
+                    .setSingleChoiceItems(
+                        arrayOf(
+                            getString(R.string.mode_auto),
+                            getString(R.string.mode_direct),
+                            getString(R.string.mode_relay)
+                        ),
+                        device.connectionMode.ordinal
+                    ) {
+                            dialog,
+                            index
+                        ->
+                        management.mode(
+                            device,
+                            ConnectionMode.entries[index]
+                        )
+                        dialog.dismiss()
+                    }.setNegativeButton(R.string.cancel, null).show()
 
                 6 -> endpoints(device)
 
@@ -186,13 +217,35 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
             )
         } +
             getString(R.string.add_endpoint)
+        val relayRows = device.relays.sortedBy { it.priority }
+        val choices =
+            rows + relayRows.map {
+                getString(R.string.relay_review, it.url, it.route, it.tlsEndpoint)
+            } +
+                getString(R.string.add_relay_qr)
         MaterialAlertDialogBuilder(
             requireContext()
-        ).setTitle(R.string.endpoints).setItems(rows.toTypedArray()) {
+        ).setTitle(R.string.endpoints).setItems(choices.toTypedArray()) {
                 _,
                 index
             ->
-            if (index ==
+            if (index == choices.lastIndex) {
+                ScannerDialog.forProfile(device.id).show(parentFragmentManager, "scanner")
+            } else if (index > all.size) {
+                val relay = relayRows[index - all.size - 1]
+                MaterialAlertDialogBuilder(
+                    requireContext()
+                ).setTitle(R.string.endpoint_remove).setMessage(relay.url)
+                    .setNegativeButton(
+                        R.string.cancel,
+                        null
+                    ).setPositiveButton(R.string.endpoint_remove) {
+                            _,
+                            _
+                        ->
+                        management.removeRelay(device, relay.id)
+                    }.show()
+            } else if (index ==
                 all.size
             ) {
                 withPermission {
@@ -314,7 +367,8 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
                     b.screenDescription.text = active.activeEndpoint?.let {
                         getString(
                             R.string.status_with_endpoint,
-                            getString(active.status.label()),
+                            getString(active.status.label()) +
+                                active.connectionPath?.let { path -> " · $path" }.orEmpty(),
                             it
                         )
                     } ?: getString(active.status.label())
@@ -328,7 +382,7 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
 
                                 else -> if (selected &&
                                     active.status ==
-                                    com.truedmgdev.deckline.data.remote.ConnectionStatus.UNPAIRED
+                                    ConnectionStatus.UNPAIRED
                                 ) {
                                     R.string.connection_unpaired
                                 } else {
@@ -337,6 +391,9 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
                             }
                             val detail = listOfNotNull(
                                 device.agentName,
+                                device.relays.takeIf {
+                                    it.isNotEmpty()
+                                }?.joinToString { "Relay: ${it.url}" },
                                 device.hardware,
                                 getString(pairing),
                                 getString(

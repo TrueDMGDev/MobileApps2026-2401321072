@@ -4,6 +4,8 @@ import androidx.room.withTransaction
 import com.truedmgdev.deckline.data.local.DecklineDatabase
 import com.truedmgdev.deckline.data.local.DeviceEntity
 import com.truedmgdev.deckline.data.local.EndpointEntity
+import com.truedmgdev.deckline.data.local.RelayEntity
+import com.truedmgdev.deckline.data.relay.RelayValidation
 import com.truedmgdev.deckline.data.remote.AgentInfo
 import com.truedmgdev.deckline.data.remote.AgentTransport
 import com.truedmgdev.deckline.data.remote.FailureKind
@@ -12,6 +14,7 @@ import com.truedmgdev.deckline.data.remote.TrustedTransport
 import com.truedmgdev.deckline.data.security.CredentialStore
 import com.truedmgdev.deckline.data.security.Credentials
 import com.truedmgdev.deckline.domain.Validation
+import com.truedmgdev.deckline.domain.model.ConnectionMode
 import com.truedmgdev.deckline.domain.model.Device
 import java.util.UUID
 import javax.inject.Inject
@@ -93,6 +96,29 @@ class DeviceRegistry @Inject constructor(
                         lastConnected = now
                     )
                 if (old == null) dao.insertDevice(item) else dao.updateDevice(item)
+                if (device.selectedRelay != null) {
+                    val relay = device.selectedRelay
+                    require(
+                        credential.relays.any {
+                            RelayValidation.same(
+                                relay,
+                                it.endpoint
+                            )
+                        }
+                    )
+                    dao.saveRelay(
+                        RelayEntity(
+                            relay.id,
+                            device.id,
+                            relay.url,
+                            relay.route,
+                            relay.tlsEndpoint,
+                            true,
+                            relay.priority
+                        )
+                    )
+                    return@withTransaction
+                }
                 val all = dao.endpoints(device.id)
                 val match = all.find { it.host == device.host && it.port == device.port }
                 if (match != null) {
@@ -135,6 +161,7 @@ class DeviceRegistry @Inject constructor(
                 )
             }
             dao.endpoints(device.id).forEach { dao.saveEndpoint(it.copy(verified = false)) }
+            dao.relays(device.id).forEach { dao.saveRelay(it.copy(verified = false)) }
         }
     }
     suspend fun addEndpoint(device: Device, host: String, port: String, label: String) =
@@ -166,7 +193,8 @@ class DeviceRegistry @Inject constructor(
                     credential.certificate,
                     credential.token,
                     credential.clientId,
-                    (credential.allowedEndpoints + url).distinct()
+                    (credential.allowedEndpoints + url).distinct(),
+                    relays = credential.relays
                 )
             )
             dao.saveEndpoint(
@@ -182,6 +210,29 @@ class DeviceRegistry @Inject constructor(
                 )
             )
         }
+    suspend fun mode(device: Device, mode: ConnectionMode) = withContext(Dispatchers.IO) {
+        dao.device(device.id)?.let { dao.updateDevice(it.copy(connectionMode = mode.name)) }
+        Unit
+    }
+    suspend fun removeRelay(device: Device, id: String) = withContext(Dispatchers.IO) {
+        val c = secrets.load(device) ?: throw RemoteFailure(FailureKind.CREDENTIALS)
+        secrets.save(
+            device,
+            Credentials(
+                c.endpoint,
+                c.agentId,
+                c.certificate,
+                c.token,
+                c.clientId,
+                c.allowedEndpoints,
+                relays = c.relays.filterNot {
+                    it.endpoint.id ==
+                        id
+                }
+            )
+        )
+        dao.deleteRelay(id)
+    }
     suspend fun prefer(device: Device, endpointId: String) = withContext(Dispatchers.IO) {
         db.withTransaction {
             val all = dao.endpoints(device.id)
@@ -213,7 +264,8 @@ class DeviceRegistry @Inject constructor(
                 c.certificate,
                 c.token,
                 c.clientId,
-                c.allowedEndpoints - url
+                c.allowedEndpoints - url,
+                relays = c.relays
             )
         )
         dao.deleteEndpoint(endpointId)

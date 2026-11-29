@@ -20,7 +20,8 @@ data class DeviceEntity(
     val agentName: String? = null,
     val hardware: String? = null,
     val credentialKind: String? = null,
-    val lastConnected: Long? = null
+    val lastConnected: Long? = null,
+    @androidx.room.ColumnInfo(defaultValue = "'AUTO'") val connectionMode: String = "AUTO"
 )
 
 @Entity(
@@ -78,7 +79,8 @@ data class DeviceWorkspace(
         parentColumn = "id",
         entityColumn = "deviceId"
     ) val dashboards: List<DashboardWithWidgets>,
-    @Relation(parentColumn = "id", entityColumn = "deviceId") val endpoints: List<EndpointEntity>
+    @Relation(parentColumn = "id", entityColumn = "deviceId") val endpoints: List<EndpointEntity>,
+    @Relation(parentColumn = "id", entityColumn = "deviceId") val relays: List<RelayEntity>
 )
 
 @Entity(
@@ -102,4 +104,26 @@ data class EndpointEntity(
     val priority: Int,
     val transport: String,
     val verified: Boolean
+)
+
+@Entity(
+    tableName = "relay_endpoints",
+    foreignKeys = [
+        ForeignKey(
+            entity = DeviceEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["deviceId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("deviceId")]
+)
+data class RelayEntity(
+    @PrimaryKey val id: String,
+    val deviceId: String,
+    val url: String,
+    val route: String,
+    val tlsEndpoint: String,
+    val verified: Boolean,
+    val priority: Int
 )

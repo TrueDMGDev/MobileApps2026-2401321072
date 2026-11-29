@@ -15,9 +15,13 @@ import com.truedmgdev.deckline.data.remote.Telemetry
 import com.truedmgdev.deckline.data.remote.TrustedTransport
 import com.truedmgdev.deckline.data.security.Credentials
 import com.truedmgdev.deckline.data.security.DeviceCredentials
+import com.truedmgdev.deckline.data.security.RelayAccess
+import com.truedmgdev.deckline.domain.model.ConnectionMode
 import com.truedmgdev.deckline.domain.model.Device
+import com.truedmgdev.deckline.domain.model.Endpoint
 import com.truedmgdev.deckline.domain.model.MetricKey
 import com.truedmgdev.deckline.domain.model.MetricStyle
+import com.truedmgdev.deckline.domain.model.RelayEndpoint
 import com.truedmgdev.deckline.domain.model.WidgetConfig
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
@@ -115,7 +119,13 @@ class TelemetryTest {
         assertEquals(30000, ConnectionPolicy.retryDelay(100, 1.2).toInt())
         for (kind in FailureKind.entries) {
             assertEquals(
-                kind != FailureKind.UNREACHABLE,
+                kind !in
+                    setOf(
+                        FailureKind.UNREACHABLE,
+                        FailureKind.AGENT_OFFLINE,
+                        FailureKind.RELAY_BUSY,
+                        FailureKind.RELAY_UNREACHABLE
+                    ),
                 ConnectionPolicy.terminal(kind)
             )
         }
@@ -208,6 +218,241 @@ class TelemetryTest {
         session.connect(two)
         runCurrent()
         assertEquals(ConnectionStatus.PERMISSION_DENIED, session.state.value.status)
+    }
+
+    @Test fun unreadableCredentialNeverCreatesAnAuthenticatedTransportOrRetries() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        var transports = 0
+        val unreadable = object : DeviceCredentials {
+            override fun load(device: Device): Credentials =
+                throw RemoteFailure(FailureKind.CREDENTIALS)
+            override fun save(device: Device, credential: Credentials) =
+                error("implicit credential replacement")
+            override fun erase(id: String) = error("implicit credential deletion")
+        }
+        val session = ConnectionSession(
+            unreadable,
+            { true },
+            { _, _ ->
+                transports++
+                Transport()
+            },
+            backgroundScope,
+            { 10000 },
+            { testScheduler.currentTime },
+            dispatcher
+        )
+        session.foreground(true)
+        session.connect(Device("unreadable", "Fixture", "localhost", 8443))
+        runCurrent()
+        assertEquals(ConnectionStatus.CREDENTIALS_UNAVAILABLE, session.state.value.status)
+        assertEquals(0, transports)
+        advanceTimeBy(60000)
+        session.networkChanged()
+        runCurrent()
+        assertEquals(0, transports)
+        assertEquals(ConnectionStatus.CREDENTIALS_UNAVAILABLE, session.state.value.status)
+    }
+
+    @Test fun relayFallbackNetworkReevaluationAndDisconnectSuppression() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val relay =
+            RelayEndpoint(
+                "relay",
+                "https://relay.example/",
+                "r".repeat(22),
+                "https://localhost:8443/",
+                true
+            )
+        val device =
+            Device(
+                "one",
+                "One",
+                "localhost",
+                8443,
+                endpoints = listOf(Endpoint("lan", "localhost", 8443, "LAN", verified = true)),
+                relays = listOf(relay)
+            )
+        val secrets = Secrets()
+        secrets.entries[device.id] =
+            Credentials(
+                relay.tlsEndpoint,
+                "agent",
+                byteArrayOf(),
+                "fixture",
+                relays = listOf(RelayAccess(relay, "t".repeat(43)))
+            )
+        val opened = mutableListOf<Device>()
+        val session =
+            ConnectionSession(secrets, { true }, { candidate, _ ->
+                opened += candidate
+                Transport(
+                    if (candidate.selectedRelay ==
+                        null
+                    ) {
+                        FailureKind.UNREACHABLE
+                    } else {
+                        null
+                    }
+                )
+            }, backgroundScope, { 10000 }, { testScheduler.currentTime }, dispatcher)
+        session.foreground(true)
+        session.connect(device)
+        runCurrent()
+        assertEquals(listOf(null, relay), opened.map { it.selectedRelay })
+        assertEquals("Relay", session.state.value.connectionPath)
+        session.networkChanged()
+        runCurrent()
+        val count = opened.size
+        session.networkChanged()
+        runCurrent()
+        assertEquals(count, opened.size)
+        advanceTimeBy(10001)
+        runCurrent()
+        assertEquals(count + 2, opened.size)
+        val afterCooldown = opened.size
+        session.networkChanged()
+        runCurrent()
+        session.disconnect()
+        runCurrent()
+        session.select(device.copy(relays = listOf(relay.copy(priority = 1))))
+        session.foreground(false)
+        session.foreground(true)
+        advanceTimeBy(30000)
+        runCurrent()
+        assertEquals(afterCooldown, opened.size)
+        assertEquals(ConnectionStatus.DISCONNECTED, session.state.value.status)
+    }
+
+    @Test fun modesPreferLanFallBackAndRecoverWithSamples() = runTest {
+        val relay =
+            RelayEndpoint(
+                "relay",
+                "https://relay.example/",
+                "r".repeat(22),
+                "https://localhost:8443/",
+                true
+            )
+        val device =
+            Device(
+                "one",
+                "Synthetic",
+                "localhost",
+                8443,
+                endpoints = listOf(Endpoint("lan", "localhost", 8443, "LAN", verified = true)),
+                relays = listOf(relay)
+            )
+        val secrets = Secrets().apply {
+            entries[device.id] =
+                Credentials(
+                    relay.tlsEndpoint,
+                    "agent",
+                    byteArrayOf(),
+                    "fixture",
+                    relays = listOf(RelayAccess(relay, "t".repeat(43)))
+                )
+        }
+        var lan = true
+        val opened = mutableListOf<Pair<Device, Transport>>()
+        val session = ConnectionSession(secrets, { true }, { candidate, _ ->
+            Transport(
+                if (candidate.selectedRelay == null &&
+                    !lan
+                ) {
+                    FailureKind.UNREACHABLE
+                } else {
+                    null
+                }
+            ).also { opened += candidate to it }
+        }, backgroundScope, {
+            10000 + testScheduler.currentTime
+        }, { testScheduler.currentTime }, StandardTestDispatcher(testScheduler))
+        session.foreground(true)
+        fun assertFresh(path: String) {
+            opened.last().second.input.trySend(sample(10000 + testScheduler.currentTime))
+            runCurrent()
+            assertEquals(path, session.state.value.connectionPath)
+            assertEquals(ConnectionStatus.CONNECTED, session.state.value.status)
+            assertNotNull(session.state.value.sample)
+            assertFalse(session.state.value.stale)
+        }
+        session.connect(device)
+        runCurrent()
+        assertFresh("LAN")
+        lan = false
+        session.networkChanged()
+        runCurrent()
+        assertFresh("Relay")
+        lan = true
+        session.networkChanged()
+        runCurrent()
+        assertEquals("Relay", session.state.value.connectionPath)
+        advanceTimeBy(10001)
+        runCurrent()
+        assertFresh("LAN")
+        session.connect(device.copy(connectionMode = ConnectionMode.RELAY))
+        runCurrent()
+        assertFresh("Relay")
+        lan = false
+        val count = opened.size
+        session.connect(device.copy(connectionMode = ConnectionMode.DIRECT))
+        runCurrent()
+        assertTrue(opened.drop(count).all { it.first.selectedRelay == null })
+        assertNull(session.state.value.sample)
+        session.disconnect()
+    }
+
+    @Test fun everySecurityFailureStopsBeforeRelayFallback() = runTest {
+        val relay =
+            RelayEndpoint(
+                "relay",
+                "https://relay.example/",
+                "r".repeat(22),
+                "https://localhost:8443/",
+                true
+            )
+        val device =
+            Device(
+                "one",
+                "Synthetic",
+                "localhost",
+                8443,
+                endpoints = listOf(Endpoint("lan", "localhost", 8443, "LAN", verified = true)),
+                relays = listOf(relay)
+            )
+        for (failure in listOf(
+            FailureKind.AUTHENTICATION,
+            FailureKind.CERTIFICATE,
+            FailureKind.IDENTITY
+        )) {
+            val secrets = Secrets().apply {
+                entries[device.id] =
+                    Credentials(
+                        relay.tlsEndpoint,
+                        "agent",
+                        byteArrayOf(),
+                        "fixture",
+                        relays = listOf(RelayAccess(relay, "t".repeat(43)))
+                    )
+            }
+            var attempts = 0
+            val session =
+                ConnectionSession(secrets, { true }, { _, _ ->
+                    attempts++
+                    Transport(failure)
+                }, backgroundScope, {
+                    10000
+                }, { testScheduler.currentTime }, StandardTestDispatcher(testScheduler))
+            session.foreground(true)
+            session.connect(device)
+            runCurrent()
+            assertEquals(ConnectionPolicy.status(failure), session.state.value.status)
+            session.networkChanged()
+            advanceTimeBy(30000)
+            runCurrent()
+            assertEquals(1, attempts)
+            session.disconnect()
+        }
     }
 
     @Test fun sessionFailsClosedAndRequiresTrustBeforeSendingToken() = runTest {
@@ -341,7 +586,7 @@ class TelemetryTest {
             "localhost",
             8443,
             endpoints = listOf(
-                com.truedmgdev.deckline.domain.model.Endpoint(
+                Endpoint(
                     "first",
                     "localhost",
                     9443,
@@ -349,14 +594,14 @@ class TelemetryTest {
                     0,
                     verified = true
                 ),
-                com.truedmgdev.deckline.domain.model.Endpoint(
+                Endpoint(
                     "untrusted",
                     "evil.example",
                     9443,
                     "Unverified",
                     1
                 ),
-                com.truedmgdev.deckline.domain.model.Endpoint(
+                Endpoint(
                     "forged",
                     "other.example",
                     9443,

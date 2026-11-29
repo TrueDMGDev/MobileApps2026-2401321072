@@ -15,8 +15,8 @@ android {
         applicationId = "com.truedmgdev.deckline"
         minSdk = 24
         targetSdk = 37
-        versionCode = 4
-        versionName = "0.4.0"
+        versionCode = 6
+        versionName = "0.5.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Human pairing must be invoked explicitly with adb, outside unattended test runs.
@@ -44,9 +44,16 @@ android {
         viewBinding = true
         buildConfig = true
     }
+    packaging.resources {
+        // JVM JAR indexes are unused on Android; retain each Netty module's version metadata.
+        excludes += "META-INF/INDEX.LIST"
+        merges += "META-INF/io.netty.versions.properties"
+    }
 }
 
 dependencies {
+    implementation(libs.netty.http)
+    implementation(libs.netty.handler)
     implementation(libs.androidx.camera.camera2)
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)
@@ -112,7 +119,8 @@ tasks.register<JacocoReport>("logicCoverage") {
                 "com/truedmgdev/deckline/data/**",
                 "com/truedmgdev/deckline/security/**",
                 "com/truedmgdev/deckline/ui/*ViewModel*",
-                "com/truedmgdev/deckline/ui/settings/*ViewModel*"
+                "com/truedmgdev/deckline/ui/settings/*ViewModel*",
+                "com/truedmgdev/deckline/ui/devices/*ViewModel*"
             )
             exclude("**/*_Factory*", "**/*_Impl*", "**/Hilt_*", "**/*MembersInjector*")
         }

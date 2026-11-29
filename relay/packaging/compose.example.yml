@@ -1,0 +1,22 @@
+# Proposed example: initialize a private owned state volume first. The proxy must
+# share a protected network; no host port is published by default.
+services:
+  relay:
+    build:
+      context: ..
+    user: '10001:10001'
+    command: ['serve', '--config', '/state/config.json']
+    volumes:
+      - ./state:/state
+    read_only: true
+    tmpfs:
+      - /tmp:size=8m,noexec,nosuid
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    mem_limit: 384m
+    pids_limit: 128
+    restart: unless-stopped
+    networks: [proxy_private]
+networks:
+  proxy_private:
+    external: true

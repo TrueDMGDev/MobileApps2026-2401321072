@@ -3,7 +3,9 @@
 ## Идея
 
 Deckline е Android приложение за персонализируеми панели за Linux компютри.
-Текущият етап **M3.1 (0.4.0, versionCode 4)** добавя QR сдвояване с краткоживеещ
+Текущият етап **M3.2.1 (0.5.1, versionCode 6)** усъвършенства secure onboarding,
+configuration и invitation-based relay registration върху M3.2 remote connectivity,
+като запазва QR сдвояването с краткоживеещ
 еднократен enrollment secret, отделни client credentials, множество устройства
 и проверени direct endpoints. Запазени са ръчната TLS връзка и реалните
 CPU/RAM/GPU/VRAM/мрежови показатели от M2. Локалното редактиране
@@ -22,7 +24,8 @@ widgets, а Deck показва действията от същото табл�
 предлага Pair/Re-pair, Connect, Disconnect, Unpair и информация за агента. Pair първо
 показва сертификата и SHA-256 fingerprint. Проверете го независимо в локалния терминал
 на компютъра; чак след изрично потвърждение се отваря маскираното поле за token.
-Android 17 изисква local network permission при опит за връзка. Отказът запазва
+Android 17 изисква local network permission за direct LAN връзка. Public relay може да се
+използва без него; permission не се заобикаля за локални адреси. Отказът запазва
 офлайн редактирането; при траен отказ Connection предлага app settings.
 
 ## Архитектура
@@ -32,7 +35,7 @@ Android 17 изисква local network permission при опит за връз
   пази незаписаната форма чрез `SavedStateHandle`. Fragments събират Flow само
   докато view lifecycle е STARTED. ViewModels не пазят View/Activity references.
 - Hilt + KSP с вградения Kotlin на AGP; без допълнителен Kotlin Android plugin.
-- Room schema 2: Device → Dashboard → Widget + Endpoint, UUID ключове, индекси и каскадно
+- Room schema 3: Device → Dashboard → Widget + Endpoint + RelayEndpoint, UUID ключове, индекси и каскадно
   изтриване. Операциите за подредба са транзакционни. Няма destructive fallback.
   Експортираната схема е в `app/schemas/`.
 - Entities са отделени от domain моделите. Repository валидира входа, пази
@@ -48,7 +51,8 @@ Android 17 изисква local network permission при опит за връз
   глобален hostname bypass или HTTP logging interceptor.
 - Token, сертификат и stable agent ID са в versioned AES-256-GCM записи в
   noBackupFilesDir, с Android Keystore key и уникален nonce. AAD свързва device UUID
-  и primary endpoint при legacy записите. Новите v2 записи добавят удостоверен
+  и primary endpoint при legacy записите. Новите v3 записи пазят relay admission и точните relay metadata шифровано; запазени са
+  v1 и v2 четенето с оригиналния AAD. v2 записите добавят удостоверен
   header с remote agent ID и SHA-256 trust digest; списъкът разрешени endpoints
   е шифрован. Старите v1 записи остават четими с оригиналния AAD. Room migration
   1 → 2 запазва всички UUID, табла, widgets и config JSON; token не влиза в Room/DataStore.
@@ -93,9 +97,37 @@ Android 17 изисква local network permission при опит за връз
    трябва да останат. Незавършена форма се пази при нормална activity recreation;
    Cancel/Back умишлено я затваря без запис.
 
+## M3.2: self-hosted relay
+
+`relay/` съдържа самостоятелен Go broker с versioned WSS protocol 1 и локална operator
+регистрация/revocation. Agent и Android отварят outbound WSS; през bounded binary stream
+се изпълнява оригиналният pinned agent TLS handshake, HTTPS и telemetry WSS. Broker не
+дешифрира application traffic. Relay admission и agent registration са отделни от
+операционния token; няма публична administration или произволно IP/port forwarding.
+
+Agent `relay configure` приема private bundle и само свой конфигуриран API listener.
+`pair` генерира compact relay QR v2; `--direct-only` запазва JSON v1. Android показва
+agent и relay identity преди потвърждение. За съществуващ профил се изисква изрично
+re-pair потвърждение и същият agent ID; local UUID, dashboards и widgets се запазват.
+Старият client credential може да бъде отнет с `clients revoke` след успешна замяна.
+
+Devices → Connection preference избира Automatic / Direct only / Relay only. Automatic
+пробва до два verified LAN endpoints с кратки timeouts, после verified relay. Certificate,
+agent-ID, authentication и API failures прекратяват fallback. Активният път LAN/Relay
+се показва отделно от HTTPS/WSS. Foreground network changes преоценяват връзката с debounce
+и ограничение срещу oscillation; Disconnect остава в сила до изричен Connect.
+Room migration 2→3 не пренаписва съществуващи encrypted records. Допълнителни relay
+endpoints се добавят/проверяват с QR и могат да се премахнат независимо.
+
+[Relay инструкции](relay/README.md), [protocol и threat model](relay/PROTOCOL.md),
+[ръчни LXC/NPM стъпки](relay/packaging/MANUAL-LXC.md). Използвайте собствен HTTPS
+relay origin. Public authenticated WSS и genuine mobile-data acceptance не следват от локалните
+TLS fixture тестове и изискват отделна проверка. Няма автоматична инсталация или промени
+по DNS, VPN, firewall, router, Proxmox или NPM. M3.3 действия/media не са реализирани.
+
 ## M3.1: сдвояване, endpoints и граници
 
-`decklined pair --endpoint https://CONFIGURED_IP:PORT` работи само при стартиран
+`decklined pair` работи само при стартиран
 агент и показва QR в частен интерактивен терминал. Кодът изтича след 120 s,
 използва се еднократно и може да бъде отменен с Ctrl+C. Всеки, който получи активния
 QR, може да опита да го използва. Не записвайте QR/secret/token в screenshot, лог,
@@ -116,7 +148,7 @@ Devices → Connection endpoints позволява проверка на доп
 Пробват се само verified endpoints от шифрования allow-list. Активният адрес се
 показва в Devices. Agent `--also-listen` позволява допълнителни конкретни адреси;
 `configure` при спрян агент запазва stable ID и сменя certificate SAN/trust, което
-изисква изрично re-pairing. Няма wildcard default, relay или WAN transport.
+изисква изрично re-pairing. Няма wildcard default. За relay/WAN transport вижте секцията M3.2 по-горе.
 
 Local Unpair премахва Android credential/trust, но пази таблата/widgets; Delete
 изтрива и локалния workspace. Нито едното не отнема credential на агента. Legacy
@@ -134,27 +166,32 @@ compile/target SDK **37**, SDK platform `platforms;android-37.0`, build tools
 
 ```sh
 ./gradlew assembleDebug testDebugUnitTest logicCoverage lintDebug ktlintCheck assembleDebugAndroidTest
-./gradlew connectedDebugAndroidTest
+ANDROID_SERIAL=EMULATOR_SERIAL ./gradlew connectedDebugAndroidTest
 ```
 
-Използвайте Android Studio JDK. При повече от едно свързано устройство задайте
-`ANDROID_SERIAL` за избрания emulator/device. Project property
-`android.injected.androidTest.leaveApksInstalledAfterRun=true` предотвратява
-автоматичното uninstall cleanup на AGP/UTP върху личния телефон. Не премахвайте
-тази защита при тестове с реални потребителски данни. Отключете тестовото устройство.
+Използвайте Android Studio JDK. Gradle-managed instrumentation се изпълнява **само на emulator**
+с изричен `ANDROID_SERIAL`. На личния телефон се ползват `adb -s SERIAL install -r` и direct
+`am instrument -e class …` само за одитирани, изолирани тестове. Никога uninstall, `pm clear`,
+изтриване на production Keystore alias или подмяна на production preferences/databases.
+Property `android.injected.androidTest.leaveApksInstalledAfterRun=true` остава като допълнителна
+защита и не е разрешение за physical Gradle cleanup. Проверявайте version, workspace и hashes
+на шифрованите credentials преди/след update. Screenshot helper ползва PixelCopy само за
+Deckline window; не снимайте secure pairing/QR/camera екрани или целия физически дисплей.
+Offline UI CRUD сценарият се изпълнява на emulator, защото променя selection preferences.
+Отключете тестовото устройство.
 Първото влизане във fullscreen може да покаже стандартен Android tutorial.
 UI тестовете разпознават само този конкретен tutorial и не затварят произволни
 permission dialogs. Те не променят глобалните настройки на телефона.
 
 Unit coverage: `app/build/reports/jacoco/logicCoverage/html/index.html` и XML в
 същата директория. Измерваният scope включва domain, всички data класове и
-ViewModels в ui/ и ui/settings/; новите ui/devices/ ViewModels и UI rendering
-са извън този JVM report, както и генерираните Room/Hilt класове. Room поведението
+ViewModels в ui/, ui/settings/ и ui/devices/. UI rendering и генерираните Room/Hilt
+класове са извън този JVM report. Room поведението
 се проверява отделно с instrumented tests. Точните резултати от конкретния run се
 предават в review report, а не се приемат за доказани само от наличието на тестове.
 
 CI изпълнява Android build/unit/coverage/lint/ktlint, компилира UI тестовете и
-изпълнява Go format/race/coverage/vet/build. CI emulator execution остава за M4.
+изпълнява Go format/race/coverage/vet/build поотделно за agent и relay. CI emulator execution остава за M4.
 Не се твърди успешен remote CI run без наблюдаван резултат.
 
 Go агентът и точният локален provisioning/startup workflow са описани в
@@ -196,3 +233,19 @@ Debug APK: `app/build/outputs/apk/debug/app-debug.apk` след `assembleDebug`.
 студентът преглежда, разбира и управлява всички реални Git промени. Локалните
 planning документи остават excluded. Няма автоматично staging, commits, branch
 промени, push или merge.
+
+
+### M3.2.1 secure onboarding
+
+Recommended agent commands: `decklined setup`, `config show/get/set/validate`,
+`relay connect/disconnect/reconnect/status`, and `doctor`. Local setup works offline.
+A relay administrator issues a short-lived single-use invitation; the agent redeems
+it over verified HTTPS, with independently protected lost-response recovery. No
+account, SSH access, credential-bundle transfer or manual JSON editing is needed by
+the agent user. Existing identity, paired clients and local dashboards are preserved.
+
+See the [complete CLI and onboarding guide](agent/ONBOARDING.md),
+[invitation security model](relay/PROTOCOL.md#operator-invitations-and-recovery), and
+[manual existing-relay upgrade](relay/packaging/UPGRADE.md). Public authenticated
+relay connectivity and genuine mobile-data pairing remain separate acceptance gates.
+No public deployment is performed by development commands.

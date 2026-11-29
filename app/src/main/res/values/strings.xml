@@ -161,4 +161,15 @@ Only confirm a QR obtained from your own computer. Anyone with an active QR can 
     <string name="open_workspace">Open workspace</string>
     <string name="re_pair_reason">Explicit re-pairing may replace the remote identity and credential for this local profile. Dashboards and widgets are preserved. Verify the new identity before proceeding. Old agent credentials are not revoked automatically.</string>
 <string name="duplicate_device">This verified agent already has a local profile. Scan its QR again and explicitly choose to keep and re-pair that profile. No workspace was merged.</string>
+    <string name="relay_denied">Relay access denied. Ask the operator to check this registration, then scan a fresh QR.</string>
+    <string name="relay_offline">Agent unavailable through relay. Check decklined on the computer.</string>
+    <string name="relay_busy">Relay capacity reached. Retrying with backoff.</string>
+    <string name="relay_unreachable">Relay unreachable. Check internet access and the relay service.</string>
+    <string name="relay_review">Relay: %1$s\nRoute: %2$s\nAgent TLS identity: %3$s</string>
+    <string name="connection_mode">Connection preference</string>
+    <string name="mode_auto">Automatic (prefer verified LAN)</string>
+    <string name="mode_direct">Direct only</string>
+    <string name="mode_relay">Relay only</string>
+    <string name="add_relay_qr">Add or verify relay using QR</string>
+    <string name="connected_path">%1$s · %2$s · %3$s</string>
 </resources>

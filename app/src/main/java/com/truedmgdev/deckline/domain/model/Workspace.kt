@@ -11,6 +11,15 @@ data class Endpoint(
     val transport: String = "direct",
     val verified: Boolean = false
 )
+enum class ConnectionMode { AUTO, DIRECT, RELAY }
+data class RelayEndpoint(
+    val id: String,
+    val url: String,
+    val route: String,
+    val tlsEndpoint: String,
+    val verified: Boolean = false,
+    val priority: Int = 0
+)
 data class Device(
     val id: String,
     val name: String,
@@ -22,7 +31,11 @@ data class Device(
     val hardware: String? = null,
     val credentialKind: String? = null,
     val lastConnected: Long? = null,
-    val endpoints: List<Endpoint> = emptyList()
+    val endpoints: List<Endpoint> = emptyList(),
+    val relays: List<RelayEndpoint> = emptyList(),
+    val connectionMode: ConnectionMode = ConnectionMode.AUTO,
+    val selectedRelay: RelayEndpoint? = null,
+    val fastDirect: Boolean = false
 )
 data class Dashboard(val id: String, val deviceId: String, val name: String, val sortOrder: Int)
 data class Widget(

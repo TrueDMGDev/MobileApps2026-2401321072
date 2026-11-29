@@ -10,6 +10,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.truedmgdev.deckline.data.local.DecklineDatabase
 import com.truedmgdev.deckline.data.remote.AgentInfo
+import com.truedmgdev.deckline.data.remote.TrustedTransport
 import com.truedmgdev.deckline.data.repository.DeviceRegistry
 import com.truedmgdev.deckline.data.repository.DuplicateAgent
 import com.truedmgdev.deckline.data.repository.LocalWorkspaceRepository
@@ -111,7 +112,7 @@ class M31StorageTest {
                 context,
                 DecklineDatabase::class.java,
                 dbName
-            ).addMigrations(DecklineDatabase.MIGRATION_1_2).build()
+            ).addMigrations(DecklineDatabase.MIGRATION_1_2, DecklineDatabase.MIGRATION_2_3).build()
             try {
                 val dao = db.workspaceDao()
                 assertEquals(id, dao.device(id)!!.id)
@@ -178,7 +179,7 @@ class M31StorageTest {
                 a,
                 registry.matching(
                     credential.agentId,
-                    com.truedmgdev.deckline.data.remote.TrustedTransport.fingerprint(
+                    TrustedTransport.fingerprint(
                         credential.certificate
                     )
                 ).single().id

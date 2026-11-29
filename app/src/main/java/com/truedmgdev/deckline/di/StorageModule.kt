@@ -39,6 +39,6 @@ abstract class StorageModule {
             context,
             DecklineDatabase::class.java,
             "deckline.db"
-        ).addMigrations(DecklineDatabase.MIGRATION_1_2).build()
+        ).addMigrations(DecklineDatabase.MIGRATION_1_2, DecklineDatabase.MIGRATION_2_3).build()
     }
 }

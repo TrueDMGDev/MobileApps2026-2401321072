@@ -35,6 +35,8 @@ type failure struct {
 	Until time.Time
 }
 type Server struct {
+	OnListening func(string)
+
 	Store    provision.Store
 	Hub      *telemetry.Hub
 	Info     Info
@@ -250,6 +252,9 @@ func (s *Server) Serve(ctx context.Context, address, cert, key string) error {
 	ln, e := net.Listen("tcp", address)
 	if e != nil {
 		return errors.New("cannot listen on configured address; verify that it belongs to this computer and the port is free")
+	}
+	if s.OnListening != nil {
+		s.OnListening(address)
 	}
 	bounded := &limitedListener{Listener: ln, slots: make(chan struct{}, 16), closed: make(chan struct{})}
 	server := &http.Server{Handler: s, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 8192, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}, TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){}}

@@ -148,7 +148,15 @@ class ScannerDialog : DialogFragment() {
                             R.string.enrollment_review,
                             code.name,
                             code.agentId,
-                            code.endpoints.first(),
+                            code.relay?.let {
+                                getString(
+                                    R.string.relay_review,
+                                    it.endpoint.url,
+                                    it.endpoint.route,
+                                    code.tlsEndpoint
+                                )
+                            }
+                                ?: code.endpoints.first(),
                             DateFormat.getTimeInstance().format(Date(code.expiresAt))
                         )
 
@@ -229,7 +237,9 @@ class ScannerDialog : DialogFragment() {
             }.show()
     }
     private fun confirmNetwork() {
-        if (android.os.Build.VERSION.SDK_INT < 37 || connection.repository.permitted()) {
+        if (model.code?.relay != null || android.os.Build.VERSION.SDK_INT < 37 ||
+            connection.repository.permitted()
+        ) {
             submit()
         } else {
             permission(
