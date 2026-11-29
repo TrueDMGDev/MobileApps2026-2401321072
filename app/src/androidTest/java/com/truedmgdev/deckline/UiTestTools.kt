@@ -110,6 +110,7 @@ fun captureDeckline(scenario: ActivityScenario<MainActivity>, name: String) {
     val instrumentation = InstrumentationRegistry.getInstrumentation()
     instrumentation.waitForIdleSync()
     android.os.SystemClock.sleep(1200)
+    prepareDecklineWindow(scenario)
     val root = instrumentation.uiAutomation.rootInActiveWindow
     check(root?.packageName?.toString() == "com.truedmgdev.deckline")
     val directory = File(instrumentation.targetContext.cacheDir, "m1-acceptance").apply {
@@ -132,18 +133,109 @@ fun captureDeckline(scenario: ActivityScenario<MainActivity>, name: String) {
         rail.getLocationOnScreen(location)
         state.put("navigationX", location[0])
         state.put("navigationWidth", rail.width)
+        val targets = org.json.JSONArray()
+        for (id in intArrayOf(R.id.dashboard, R.id.deck, R.id.devices, R.id.settings)) {
+            val item = rail.findViewById<View>(id) ?: continue
+            val itemPosition = IntArray(2).also { item.getLocationInWindow(it) }
+            val icon = item.findViewById<View>(
+                com.google.android.material.R.id.navigation_bar_item_icon_view
+            )
+            val iconPosition = IntArray(2).also { icon?.getLocationInWindow(it) }
+            targets.put(
+                JSONObject().apply {
+                    put("id", item.resources.getResourceEntryName(id))
+                    put(
+                        "bounds",
+                        Rect(
+                            itemPosition[0],
+                            itemPosition[1],
+                            itemPosition[0] + item.width,
+                            itemPosition[1] + item.height
+                        ).toShortString()
+                    )
+                    put("iconCenterX", iconPosition[0] + (icon?.width ?: 0) / 2f)
+                    put("iconTranslationX", icon?.translationX)
+                }
+            )
+        }
+        state.put("navigationTargets", targets)
         val content = it.findViewById<View>(R.id.main)
         state.put("rootPaddingLeft", content.paddingLeft)
         state.put("rootPaddingRight", content.paddingRight)
     }
     File(directory, "$name.json").writeText(state.toString(2))
+    val hierarchy = org.json.JSONArray()
+    fun record(node: android.view.accessibility.AccessibilityNodeInfo) {
+        if (node.packageName?.toString() != "com.truedmgdev.deckline") return
+        val bounds = Rect().also { node.getBoundsInScreen(it) }
+        hierarchy.put(
+            JSONObject().apply {
+                put("id", node.viewIdResourceName)
+                put("text", node.text?.toString())
+                put("description", node.contentDescription?.toString())
+                put("bounds", bounds.toShortString())
+            }
+        )
+        for (index in 0 until node.childCount) node.getChild(index)?.let(::record)
+    }
+    record(requireNotNull(root))
+    File(directory, "$name-hierarchy.json").writeText(hierarchy.toString(2))
+    val screenshot = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
     File(directory, "$name.png").outputStream().use {
         check(
-            instrumentation.uiAutomation.takeScreenshot().compress(
+            screenshot.compress(
                 Bitmap.CompressFormat.PNG,
                 100,
                 it
             )
         )
+    }
+    // Check actual drawn contrast; a hierarchy alone does not prove an icon rendered.
+    scenario.onActivity { activity ->
+        val rail =
+            activity.findViewById<View>(
+                R.id.navigation
+            ) as? com.truedmgdev.deckline.ui.CutoutNavigationRailView
+                ?: return@onActivity
+        for (id in intArrayOf(R.id.dashboard, R.id.deck, R.id.devices, R.id.settings)) {
+            val item = rail.findViewById<View>(id) ?: continue
+            val icon = item.findViewById<View>(
+                com.google.android.material.R.id.navigation_bar_item_icon_view
+            )
+            val area = Rect()
+            val full =
+                icon.getGlobalVisibleRect(area) && area.width() == icon.width &&
+                    area.height() == icon.height
+            if (rail.isNavigationScrollable && !full) continue
+            org.junit.Assert.assertTrue(
+                "Navigation icon clipped: ${item.resources.getResourceEntryName(id)} ($area)",
+                full
+            )
+            val background = screenshot.getPixel(area.left, area.top)
+            var drawn = false
+            for (y in area.top until area.bottom) {
+                for (x in area.left until area.right) {
+                    val actual = screenshot.getPixel(x, y)
+                    val contrast =
+                        kotlin.math.abs(
+                            android.graphics.Color.red(actual) -
+                                android.graphics.Color.red(background)
+                        ) +
+                            kotlin.math.abs(
+                                android.graphics.Color.green(actual) -
+                                    android.graphics.Color.green(background)
+                            ) +
+                            kotlin.math.abs(
+                                android.graphics.Color.blue(actual) -
+                                    android.graphics.Color.blue(background)
+                            )
+                    if (contrast > 150) drawn = true
+                }
+            }
+            org.junit.Assert.assertTrue(
+                "Navigation icon not drawn: ${item.resources.getResourceEntryName(id)}",
+                drawn
+            )
+        }
     }
 }
