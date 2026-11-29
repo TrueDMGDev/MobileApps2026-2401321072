@@ -17,9 +17,10 @@ data class RecordRow(
     val up: Boolean = false,
     val down: Boolean = false
 )
-enum class RecordAction { SELECT, EDIT, DELETE, UP, DOWN }
+enum class RecordAction { SELECT, EDIT, DELETE, UP, DOWN, CONNECTION }
 class RecordAdapter(
     private val reorder: Boolean,
+    private val connections: Boolean = false,
     private val action: (RecordRow, RecordAction) -> Unit
 ) : ListAdapter<RecordRow, RecordAdapter.Holder>(object : DiffUtil.ItemCallback<RecordRow>() {
     override fun areItemsTheSame(oldItem: RecordRow, newItem: RecordRow) = oldItem.id == newItem.id
@@ -31,6 +32,10 @@ class RecordAdapter(
     override fun onBindViewHolder(holder: Holder, position: Int) {
         val row = getItem(position)
         with(holder.binding) {
+            connection.isVisible = connections
+            connection.contentDescription =
+                root.context.getString(R.string.connection_menu) + ": " + row.name
+            connection.setOnClickListener { action(row, RecordAction.CONNECTION) }
             name.text = row.name
             detail.text = row.detail
             select.setText(if (row.selected) R.string.selected else R.string.select)

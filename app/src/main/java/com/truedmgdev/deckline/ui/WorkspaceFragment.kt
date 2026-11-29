@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
 
 abstract class WorkspaceFragment(private val actionsOnly: Boolean) :
     Fragment(R.layout.fragment_workspace) {
+    private val connection: ConnectionViewModel by activityViewModels()
     private val viewModel: WorkspaceViewModel by activityViewModels()
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         val b = FragmentWorkspaceBinding.bind(view)
@@ -102,7 +103,13 @@ abstract class WorkspaceFragment(private val actionsOnly: Boolean) :
             ) { _, index -> viewModel.selectDashboard(dashboards[index].id) }.show()
         }
         b.manageDashboards.setOnClickListener {
-            DashboardsDialog().show(parentFragmentManager, "dashboards")
+            androidx.appcompat.widget.PopupMenu(requireContext(), b.manageDashboards).apply {
+                menu.add(R.string.manage_dashboards).setOnMenuItemClickListener {
+                    DashboardsDialog().show(parentFragmentManager, "dashboards")
+                    true
+                }
+                show()
+            }
         }
         b.editMode.setOnClickListener { viewModel.toggleEditing() }
         b.addWidget.setOnClickListener {
@@ -113,6 +120,24 @@ abstract class WorkspaceFragment(private val actionsOnly: Boolean) :
         b.retry.setOnClickListener { viewModel.retry() }
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    connection.repository.state.collect { state ->
+                        adapter.telemetry = state
+                        b.screenDescription.text =
+                            if (state.stale && state.sample != null) {
+                                getString(R.string.telemetry_stale)
+                            } else {
+                                state.transport?.let {
+                                    getString(
+                                        R.string.connection_summary,
+                                        getString(state.status.label()),
+                                        it
+                                    )
+                                }
+                                    ?: getString(state.status.label())
+                            }
+                    }
+                }
                 viewModel.state.collect { state ->
                     val items = state.workspace.widgets.filter {
                         it.dashboardId ==
@@ -131,9 +156,6 @@ abstract class WorkspaceFragment(private val actionsOnly: Boolean) :
                     b.editMode.isEnabled = state.selection.dashboard != null && !state.busy
                     b.addWidget.isEnabled = state.selection.dashboard != null && !state.busy
                     b.editMode.setText(if (state.editing) R.string.done else R.string.edit_layout)
-                    b.screenDescription.setText(
-                        if (state.editing) R.string.editing_status else R.string.offline_status
-                    )
                     b.empty.isVisible = state.loading || state.error || items.isEmpty()
                     b.empty.setText(
                         when {

@@ -24,6 +24,8 @@ class DashboardsDialog : DialogFragment() {
         binding = b
         val adapter = RecordAdapter(true) { row, action ->
             when (action) {
+                RecordAction.CONNECTION -> Unit
+
                 RecordAction.SELECT -> viewModel.selectDashboard(row.id)
 
                 RecordAction.EDIT -> EditorDialog.create(

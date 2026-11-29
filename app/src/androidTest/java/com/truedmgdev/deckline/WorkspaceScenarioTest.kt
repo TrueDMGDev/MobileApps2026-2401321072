@@ -62,6 +62,7 @@ class WorkspaceScenarioTest {
                 awaitUi { onView(withText(device)).check(matches(isDisplayed())) }
                 onView(withId(R.id.dashboard)).perform(reveal(), click())
                 onView(withId(R.id.manage_dashboards)).perform(reveal(), click())
+                onView(withText(R.string.manage_dashboards)).perform(click())
                 onView(withId(R.id.add_dashboard)).perform(reveal(), click())
                 input(R.id.input_title, dashboard)
                 save()

@@ -19,7 +19,7 @@
     <string name="no_actions">No action widgets in this workspace.</string>
     <string name="offline_status">Saved locally · not connected</string>
     <string name="editing_status">Editing layout · controls remain unavailable</string>
-    <string name="remote_unavailable">Remote controls unavailable in M1</string>
+    <string name="remote_unavailable">Remote controls unavailable</string>
     <string name="unavailable">Unavailable</string>
     <string name="no_track">No media connected</string>
     <string name="position_unavailable">Playback position unavailable</string>
@@ -66,7 +66,7 @@
     <string name="error_reference">Enter an opaque ID of at most 128 characters, without whitespace or path separators.</string>
     <string name="error_unsupported">This configuration is not supported.</string>
     <string name="widget_detail">%1$s · %2$s</string>
-    <string name="record_address">%1$s:%2$d · saved, not connected</string>
+    <string name="record_address">%1$s:%2$d · local profile</string>
     <string name="move_named_up">Move %1$s up</string>
     <string name="move_named_down">Move %1$s down</string>
     <string name="edit_named">Edit %1$s</string>
@@ -74,4 +74,47 @@
     <string name="unsupported_widget">Unsupported widget configuration</string>
     <string name="dashboard_position">Position %1$d</string>
     <string name="no_device_workspace">Choose or add a device in Devices to create a workspace.</string>
+
+    <string name="connection_unpaired">Unpaired</string>
+    <string name="connection_disconnected">Disconnected</string>
+    <string name="connection_connecting">Connecting…</string>
+    <string name="connection_verifying">Inspecting certificate…</string>
+    <string name="connection_authenticating">Authenticating…</string>
+    <string name="connection_connected">Connected</string>
+    <string name="connection_reconnecting">Reconnecting…</string>
+    <string name="connection_permission">Local network permission denied. Use Connection to grant access in app settings; offline editing remains available.</string>
+    <string name="connection_authentication">Authentication failed. Check or rotate the token, then pair again.</string>
+    <string name="connection_certificate">Certificate identity mismatch or invalid certificate. Check the host, IP SAN, expiry and local fingerprint before re-pairing.</string>
+    <string name="connection_api">Unsupported API version. Deckline requires API v1.</string>
+    <string name="connection_unreachable">Unreachable. Check the agent address, port and LAN connectivity.</string>
+    <string name="connection_credentials">Credentials unavailable. Pair this device again.</string>
+    <string name="connection_malformed">Invalid telemetry response. Check the agent version.</string>
+    <string name="connection_menu">Connection</string>
+    <string name="pair_device">Pair device</string>
+    <string name="re_pair">Re-pair</string>
+    <string name="connect">Connect</string>
+    <string name="disconnect">Disconnect</string>
+    <string name="unpair">Unpair</string>
+    <string name="verify_fingerprint">Verify fingerprint</string>
+    <string name="fingerprint_instructions">%1$s
+Compare this SHA-256 fingerprint with decklined fingerprint on your computer.</string>
+    <string name="fingerprint_confirmation">Have you independently compared the entire fingerprint with the one displayed locally by decklined?</string>
+    <string name="fingerprint_matches">Fingerprint matches</string>
+    <string name="pairing_token">Pairing token</string>
+    <string name="pair_authenticate">Authenticate and save</string>
+    <string name="pairing_restart">Close this dialog and start pairing again.</string>
+    <string name="network_permission_title">Allow LAN connection</string>
+    <string name="network_permission_reason">Deckline needs local network access to pair with your computer and receive telemetry. Local dashboard editing works without it.</string>
+    <string name="continue_action">Continue</string>
+    <string name="open_app_settings">Open app settings</string>
+    <string name="telemetry_stale">Stale · readings unavailable</string>
+    <string name="connection_summary">%1$s · %2$s</string>
+    <string name="hardware_info">%1$s · %2$s
+CPU: %3$s
+GPUs: %4$s
+Network: %5$s</string>
+    <string name="device_information">Device information</string>
+    <string name="range_reference">%1$s · scale 0–%2$s</string>
+<string name="unpair_confirmation">Remove the saved certificate trust and encrypted credentials for this device?</string>
+<string name="more">More</string>
 </resources>

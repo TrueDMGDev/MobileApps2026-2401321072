@@ -106,6 +106,7 @@ fun prepareDecklineWindow(scenario: androidx.test.core.app.ActivityScenario<Main
 }
 
 fun captureDeckline(scenario: ActivityScenario<MainActivity>, name: String) {
+    prepareDecklineWindow(scenario)
     val instrumentation = InstrumentationRegistry.getInstrumentation()
     instrumentation.waitForIdleSync()
     android.os.SystemClock.sleep(1200)
@@ -124,6 +125,16 @@ fun captureDeckline(scenario: ActivityScenario<MainActivity>, name: String) {
         )
         state.put("imeVisible", insets.isVisible(WindowInsetsCompat.Type.ime()))
         state.put("orientation", it.resources.configuration.orientation)
+        state.put("rotation", it.windowManager.defaultDisplay.rotation)
+        state.put("cutouts", insets.displayCutout?.boundingRects?.joinToString())
+        val rail = it.findViewById<View>(R.id.navigation)
+        val location = IntArray(2)
+        rail.getLocationOnScreen(location)
+        state.put("navigationX", location[0])
+        state.put("navigationWidth", rail.width)
+        val content = it.findViewById<View>(R.id.main)
+        state.put("rootPaddingLeft", content.paddingLeft)
+        state.put("rootPaddingRight", content.paddingRight)
     }
     File(directory, "$name.json").writeText(state.toString(2))
     File(directory, "$name.png").outputStream().use {

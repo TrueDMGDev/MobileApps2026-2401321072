@@ -14,7 +14,9 @@ import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.truedmgdev.deckline.domain.model.ThemeChoice
 import com.truedmgdev.deckline.domain.model.UserPreferences
+import com.truedmgdev.deckline.ui.ConnectionViewModel
 import com.truedmgdev.deckline.ui.WorkspaceViewModel
+import com.truedmgdev.deckline.ui.label
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,18 +27,18 @@ class FoundationNavigationTest {
     fun navigationAndRecreationPreserveSelectedScreen() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             prepareDecklineWindow(scenario)
-            assertScreen(R.string.dashboard, R.string.offline_status)
+            assertScreen(scenario, R.string.dashboard, R.string.offline_status)
             onView(withId(R.id.deck)).perform(click())
-            assertScreen(R.string.deck, R.string.offline_status)
+            assertScreen(scenario, R.string.deck, R.string.offline_status)
             onView(withId(R.id.devices)).perform(click())
-            assertScreen(R.string.devices, R.string.offline_status)
+            assertScreen(scenario, R.string.devices, R.string.offline_status)
             onView(withId(R.id.settings)).perform(click())
-            assertScreen(R.string.settings, R.string.appearance_settings)
-            onView(withId(R.id.app_version)).check(matches(withText("Version 0.2.0 (1)")))
+            assertScreen(scenario, R.string.settings, R.string.appearance_settings)
+            onView(withId(R.id.app_version)).check(matches(withText("Version 0.3.0 (3)")))
             scenario.recreate()
-            assertScreen(R.string.settings, R.string.appearance_settings)
+            assertScreen(scenario, R.string.settings, R.string.appearance_settings)
             pressBack()
-            assertScreen(R.string.dashboard, R.string.offline_status)
+            assertScreen(scenario, R.string.dashboard, R.string.offline_status)
         }
     }
 
@@ -84,9 +86,9 @@ class FoundationNavigationTest {
                             )
                         }
                     }
-                    assertScreen(R.string.dashboard, R.string.offline_status)
+                    assertScreen(scenario, R.string.dashboard, R.string.offline_status)
                     onView(withId(R.id.settings)).perform(click())
-                    assertScreen(R.string.settings, R.string.appearance_settings)
+                    assertScreen(scenario, R.string.settings, R.string.appearance_settings)
                     awaitUi {
                         scenario.onActivity {
                             val expected = if (mode ==
@@ -132,9 +134,23 @@ class FoundationNavigationTest {
         }
     }
 
-    private fun assertScreen(title: Int, description: Int) {
+    private fun assertScreen(
+        scenario: ActivityScenario<MainActivity>,
+        title: Int,
+        description: Int
+    ) {
+        var expected = description
+        if (description == R.string.offline_status) {
+            scenario.onActivity {
+                expected =
+                    ViewModelProvider(
+                        it
+                    )[ConnectionViewModel::class.java].repository.state.value.status.label()
+            }
+        }
+
         onView(withId(R.id.screen_title)).check(matches(withText(title)))
-        onView(withId(R.id.screen_description)).check(matches(withText(description)))
+        awaitUi { onView(withId(R.id.screen_description)).check(matches(withText(expected))) }
         onView(withId(R.id.screen_title)).check(matches(isDisplayed()))
     }
 }

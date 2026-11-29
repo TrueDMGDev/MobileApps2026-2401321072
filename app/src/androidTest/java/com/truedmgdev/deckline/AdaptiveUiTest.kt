@@ -68,6 +68,30 @@ class AdaptiveUiTest {
                 captureDeckline(scenario, "landscape-fullscreen-dark")
                 onView(withId(R.id.dashboard)).perform(click())
                 captureDeckline(scenario, "landscape-workspace")
+                assertRailContentClear(scenario)
+                scenario.onActivity {
+                    it.requestedOrientation =
+                        ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+                }
+                awaitUi {
+                    scenario.onActivity {
+                        assertEquals(
+                            Configuration.ORIENTATION_LANDSCAPE,
+                            it.resources.configuration.orientation
+                        )
+                    }
+                }
+                captureDeckline(scenario, "landscape-reverse-workspace")
+                assertRailContentClear(scenario)
+                scenario.onActivity { activity ->
+                    val root = activity.findViewById<android.view.View>(R.id.main)
+                    val nav = activity.findViewById<android.view.View>(R.id.navigation)
+                    val bounds = androidx.core.view.ViewCompat.getRootWindowInsets(
+                        root
+                    )?.displayCutout?.boundingRects.orEmpty()
+                    if (bounds.isNotEmpty()) assertEquals(0, nav.left)
+                }
+
                 onView(withId(R.id.deck)).perform(click())
                 captureDeckline(scenario, "landscape-deck")
                 onView(withId(R.id.settings)).perform(click())
@@ -128,6 +152,58 @@ class AdaptiveUiTest {
                         ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 }
             }
+        }
+    }
+
+    private fun assertRailContentClear(scenario: ActivityScenario<MainActivity>) {
+        scenario.onActivity { activity ->
+            val rail = activity.findViewById<android.view.View>(R.id.navigation)
+            val cutouts = ViewCompat.getRootWindowInsets(
+                rail
+            )?.displayCutout?.boundingRects.orEmpty()
+            val protectedIds = setOf(
+                com.google.android.material.R.id.navigation_bar_item_icon_container,
+                com.google.android.material.R.id.navigation_bar_item_large_label_view,
+                com.google.android.material.R.id.navigation_bar_item_small_label_view
+            )
+            fun verify(view: android.view.View) {
+                if (view.visibility != android.view.View.VISIBLE) return
+                if (view.id in protectedIds) {
+                    val location = IntArray(2)
+                    view.getLocationInWindow(location)
+                    val bounds = android.graphics.Rect(
+                        location[0],
+                        location[1],
+                        location[0] + view.width,
+                        location[1] + view.height
+                    )
+                    assertFalse(
+                        "Rail icon or label obstructed by camera",
+                        cutouts.any {
+                            android.graphics.Rect.intersects(it, bounds)
+                        }
+                    )
+                    if (view is android.widget.TextView) {
+                        view.layout?.let { layout ->
+                            for (line in 0 until layout.lineCount) {
+                                assertEquals(
+                                    "Clipped navigation label",
+                                    0,
+                                    layout.getEllipsisCount(line)
+                                )
+                            }
+                        }
+                    }
+                }
+                if (view is android.view.ViewGroup) {
+                    for (index in 0 until view.childCount) {
+                        verify(
+                            view.getChildAt(index)
+                        )
+                    }
+                }
+            }
+            verify(rail)
         }
     }
 

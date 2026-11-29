@@ -20,8 +20,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 
-class LocalWorkspaceRepository @Inject constructor(private val database: DecklineDatabase) :
-    WorkspaceRepository {
+class LocalWorkspaceRepository @Inject constructor(
+    private val database: DecklineDatabase,
+    private val credentials: com.truedmgdev.deckline.data.security.CredentialStore? = null
+) : WorkspaceRepository {
     private val dao = database.workspaceDao()
     override val workspace = dao.observeWorkspace().map { rows ->
         val devices = rows.map { it.device.let { d -> Device(d.id, d.name, d.host, d.port) } }
@@ -59,6 +61,11 @@ class LocalWorkspaceRepository @Inject constructor(private val database: Decklin
                     old?.createdAt ?: now,
                     now
                 )
+            if (old != null &&
+                (old.host != item.host || old.port != item.port)
+            ) {
+                credentials?.erase(item.id)
+            }
             if (old == null) dao.insertDevice(item) else dao.updateDevice(item)
             item.id
         }
@@ -108,8 +115,10 @@ class LocalWorkspaceRepository @Inject constructor(private val database: Decklin
         if (old == null) dao.insertWidget(item) else dao.updateWidget(item)
         item.id
     }
-    override suspend fun deleteDevice(id: String) =
-        database.withTransaction { dao.deleteDevice(id) }
+    override suspend fun deleteDevice(id: String) = database.withTransaction {
+        credentials?.erase(id)
+        dao.deleteDevice(id)
+    }
     override suspend fun deleteDashboard(id: String) = database.withTransaction {
         val parent = dao.dashboard(id)?.deviceId ?: return@withTransaction
         dao.deleteDashboard(id)

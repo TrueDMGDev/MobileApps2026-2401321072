@@ -3,9 +3,9 @@
 ## Идея
 
 Deckline е Android приложение за персонализируеми панели за Linux компютри.
-Текущият етап **M1 (0.2.0, versionCode 1)** реализира локалната организация на
-устройства, табла и widgets. Връзката с Linux агента, реалните показатели,
-командите и управлението на музика остават за следващите етапи.
+Текущият етап **M2 (0.3.0, versionCode 3)** добавя защитена ръчна връзка с
+Linux агента и реални CPU/RAM/GPU/VRAM/мрежови показатели. Локалното редактиране
+остава достъпно офлайн. Командите и управлението на мултимедия остават неактивни.
 
 ## Как работи
 
@@ -16,9 +16,12 @@ Deckline е Android приложение за персонализируеми �
 widgets, а Deck показва действията от същото табло. Редакторът позволява промяна
 на заглавие, вид, представяне, икона, цвят и размер според категорията.
 Преместването става с достъпни бутони. Изтриването изисква потвърждение.
-Записано устройство не означава свързано устройство: M1 не прави мрежови заявки
-и не показва измислени стойности. Мултимедийните и командните контроли са
-неактивни. Записаните данни се запазват след затваряне на приложението.
+Записано устройство не означава сдвоено или свързано устройство. Devices → Connection
+предлага Pair/Re-pair, Connect, Disconnect, Unpair и информация за агента. Pair първо
+показва сертификата и SHA-256 fingerprint. Проверете го независимо в локалния терминал
+на компютъра; чак след изрично потвърждение се отваря маскираното поле за token.
+Android 17 изисква local network permission при опит за връзка. Отказът запазва
+офлайн редактирането; при траен отказ Connection предлага app settings.
 
 ## Архитектура
 
@@ -34,9 +37,24 @@ widgets, а Deck показва действията от същото табл�
   конфигурациите като versioned JSON и предоставя последователни Flow snapshots.
   Няма достъп до базата на main thread. Неизвестни конфигурации се показват като
   неподдържани и могат да бъдат изтрити.
-- Widget renderer е отделен от storage и от бъдещия transport. Metric widgets
-  поддържат осем вида показатели и numeric/bar/gauge/graph представяне, но M1
-  рисува само празни presentation tracks и състояние Unavailable. Няма пробни данни.
+- Отделен ConnectionRepository управлява една връзка към избраното устройство,
+  чрез OkHttp 4.12.0 / Retrofit 3.0.0, Hilt, coroutines и StateFlow. WSS е предпочитан;
+  HTTPS polling се използва само при недостъпен streaming endpoint. Колекцията спира
+  във фонов режим. При смяна на устройство старите заявки се отменят и history се нулира.
+- Certificate pin е конкретният проверен leaf сертификат за конкретния HTTPS endpoint.
+  Проверява се hostname/IP SAN; redirects и cleartext са изключени. Няма trust-all,
+  глобален hostname bypass или HTTP logging interceptor.
+- Token, сертификат и stable agent ID са в versioned AES-256-GCM записи в
+  noBackupFilesDir, с Android Keystore key и уникален nonce. AAD свързва device UUID
+  и endpoint. Room остава schema 1 без промяна или destructive migration; token не е
+  в Room/DataStore. Изтриване, Unpair или редакция на адрес/порт изтрива credentials.
+- Metric widgets показват реални numeric/bar/gauge/graph стойности с единици.
+  History е ограничена до 120 snapshots, с прекъсване при липси и интервали над 2.5 s.
+  След около 5 s без свеж sample стойностите са явно stale/unavailable; няма измислени
+  нули. Проценти имат диапазон 0–100; температурата има визуална скала 0–110 °C
+  (не хардуерен лимит); network gauge/graph използва адаптивна скала в B/s.
+  BAR няма fill за throughput без фиксиран максимум. GPU ID се спазва, без скрит fallback.
+  Value-only RecyclerView payload updates избягват пълно преизграждане на картите.
 - Settings предлага System/Light/Dark и immersive fullscreen (по подразбиране
   включен). Activity управлява системните ленти с WindowInsetsControllerCompat,
   transient swipe behavior, safe cutout/IME insets и нормален edge-to-edge режим.
@@ -48,7 +66,7 @@ widgets, а Deck показва действията от същото табл�
 
 1. Devices → Add device: въведете име, hostname/IP и порт. Адресът се проверява
    синтактично, без DNS, discovery или опит за свързване. Записът става активен.
-2. Dashboard → Dashboards → Add dashboard. Създайте едно или повече табла за
+2. Dashboard → More → Dashboards → Add dashboard. Създайте едно или повече табла за
    текущото устройство. Оттам можете да ги избирате, преименувате и подреждате.
 3. Add widget → изберете Metric, Action или Media и настройте свойствата.
    Action reference е ID от бъдещата allowlist на агента, не shell команда.
@@ -90,16 +108,10 @@ CI изпълнява Android build/unit/coverage/lint/ktlint, компилир�
 изпълнява Go format/race/coverage/vet/build. CI emulator execution остава за M4.
 Не се твърди успешен remote CI run без наблюдаван резултат.
 
-Go CLI остава от M0 и не отваря listener. От `agent/`:
-
-```sh
-go run ./cmd/decklined --help
-go run ./cmd/decklined --version
-go run ./cmd/decklined --check-config
-CGO_ENABLED=0 go test ./...
-CGO_ENABLED=0 go vet ./...
-gofmt -l .
-```
+Go агентът и точният локален provisioning/startup workflow са описани в
+[agent/README.md](agent/README.md), а versioned nullable API contract — в
+[agent/API.md](agent/API.md). Agent работи като обикновен потребител, по подразбиране
+само на loopback; LAN адресът трябва да бъде избран и разрешен изрично.
 
 SteamOS няма C headers за локален `go test -race`. Не променяйте системните
 файлове заради това; race проверката е запазена в Ubuntu CI. `./gradlew ktlintFormat`
@@ -107,11 +119,12 @@ SteamOS няма C headers за локален `go test -race`. Не проме�
 
 ## Тестови акаунти
 
-Няма акаунти, пароли или токени в M1. Въведени устройства са само локални профили.
-Не са реализирани pairing, TLS provisioning или authentication. Базата не съдържа
-полета за тайни. Локалните config/secrets, SDK paths и signing keys остават ignored.
-UI тестовете създават записи с уникални тестови имена и почистват собствените си
-записи; не изчистват цялото потребителско workspace.
+Няма акаунти или cloud service. Token се създава локално от decklined init/rotate-token
+и е тайна. Не го поставяйте в URL, command arguments, Git, screenshot или chat.
+Приложението не съхранява raw token в базата и изключва credentials от backup/transfer.
+Pairing dialog използва FLAG_SECURE и не запазва token полето при recreation.
+UI тестовете създават собствени записи и ги почистват; opt-in LanAcceptanceTest
+оставя ясно означени acceptance табла за човешки преглед и изисква ръчно сдвояване.
 
 ## Скрийншотове
 
