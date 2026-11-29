@@ -1,7 +1,7 @@
-# Proposed manual deployment: Proxmox LXC + Nginx Proxy Manager
+# Manual deployment: Proxmox LXC + Nginx Proxy Manager
 
-These are instructions for the owner, not evidence of deployment. `relay.kirovv.site` is a
-proposed hostname. No LXC, DNS, router, firewall, NPM or system service changes are automatic.
+These are instructions for the owner, not evidence of deployment. `relay.example.org` is a
+replaceable example hostname. For an existing deployment use [UPGRADE.md](UPGRADE.md). No LXC, DNS, router, firewall, NPM or system service changes are automatic.
 Start with one vCPU / 512 MiB RAM on an existing supported LXC. Actual capacity must be measured.
 The binary is Linux amd64; build for the LXC architecture if different. Root commands below
 are for the **target LXC only**, never SteamOS. Review them before executing.
@@ -33,7 +33,7 @@ runuser -u deckline-relay -- /usr/local/bin/deckline-relay init --config /var/li
 ```
 
 Verify the transferred SHA-256. Edit the private configuration in that LXC:
-`publicUrl` = `https://relay.kirovv.site`, `listen` = the LXC's **specific private IP:8787**
+`publicUrl` = `https://relay.example.org`, `listen` = the LXC's **specific private IP:8787**
 if NPM is on another host (otherwise keep loopback), `mode` = `reverse-proxy`. Do not use
 an unprotected broad bind. Permit only NPM's private IP to reach 8787 using your existing
 network policy; no guessed firewall command is supplied because the actual topology is unknown.
@@ -49,7 +49,7 @@ Keep registry path and private ownership. Review all example limits against your
 runuser -u deckline-relay -- /usr/local/bin/deckline-relay serve --config /var/lib/deckline-relay/config.json
 ```
 
-From another internet connection verify `curl --fail https://relay.kirovv.site/healthz` and
+From another internet connection verify `curl --fail https://relay.example.org/healthz` and
 `/readyz` without `-k`. Verify public certificate name/chain and WSS upgrades through NPM.
 An unauthenticated tunnel request must fail; health alone does not prove WSS works.
 After reviewing the service template, stop the foreground process and optionally install it:
@@ -61,7 +61,12 @@ systemctl enable --now deckline-relay
 systemctl status deckline-relay --no-pager
 ```
 
-6. Create an isolated agent registration privately:
+6. Recommended onboarding: issue a short-lived invitation with `deckline-relay invite
+--config /var/lib/deckline-relay/config.json --name Desktop` in a private terminal,
+then privately copy it to `decklined relay connect` on the agent. See
+[onboarding](../../agent/ONBOARDING.md). No registration-file transfer is needed.
+
+Advanced compatibility only: create an isolated agent registration privately:
 
 ```sh
 runuser -u deckline-relay -- /usr/local/bin/deckline-relay register \

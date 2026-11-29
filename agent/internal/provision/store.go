@@ -22,6 +22,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/TrueDMGDev/MobileApps2026-2401321072/agent/internal/config"
 )
@@ -38,7 +39,7 @@ type Settings struct {
 
 func (c Settings) Addresses() []string { return append([]string{c.Listen}, c.AlsoListen...) }
 func (c Settings) valid() bool {
-	if len(c.AlsoListen) > 3 {
+	if len(c.AlsoListen) > 3 || len(c.Interface) > 64 || strings.ContainsFunc(c.Interface, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }) {
 		return false
 	}
 	seen := map[string]bool{}

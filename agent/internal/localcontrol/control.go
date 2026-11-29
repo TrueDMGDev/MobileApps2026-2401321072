@@ -18,6 +18,9 @@ import (
 
 func socket(s provision.Store) string { return filepath.Join(s.Dir, "control.sock") }
 func Start(ctx context.Context, s provision.Store) (func(), error) {
+	return StartWithStatus(ctx, s, func() string { return "unknown" })
+}
+func StartWithStatus(ctx context.Context, s provision.Store, status func() string) (func(), error) {
 	if _, e := s.Load(); e != nil {
 		return nil, e
 	}
@@ -69,6 +72,9 @@ func Start(ctx context.Context, s provision.Store) (func(), error) {
 			return
 		}
 		switch r.URL.Path {
+		case "/status":
+			w.Header().Set("Cache-Control", "no-store")
+			_ = json.NewEncoder(w).Encode(map[string]string{"relay": status()})
 		case "/pair":
 			p, e := s.CreatePairing(q.Endpoint, time.Now())
 			if e == nil {

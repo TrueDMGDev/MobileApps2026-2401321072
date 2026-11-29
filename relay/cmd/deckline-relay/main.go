@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"github.com/TrueDMGDev/MobileApps2026-2401321072/relay/broker"
+	"github.com/TrueDMGDev/MobileApps2026-2401321072/relay/protocol"
 	"io"
 	"net"
 	"net/http"
@@ -14,13 +15,23 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+	"unsafe"
 )
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 func run(args []string, out, errOut io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(out, "deckline-relay protocol 1\nCommands: init, register, revoke, serve. Administration is local only.")
+		fmt.Fprintln(out, "deckline-relay 0.5.1 protocol 1\nCommands: init, invite, invitations list/revoke, register, revoke, serve. Administration is local only.")
 		return 0
+	}
+	op := args[0]
+	if op == "invitations" {
+		if len(args) < 2 {
+			fmt.Fprintln(errOut, "Usage: invitations list|revoke --config FILE [--id ID]")
+			return 2
+		}
+		op += " " + args[1]
+		args = append([]string{op}, args[2:]...)
 	}
 	f := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	f.SetOutput(errOut)
@@ -28,7 +39,16 @@ func run(args []string, out, errOut io.Writer) int {
 	name := f.String("name", "", "operator registration label")
 	bundle := f.String("out", "", "new private registration bundle file")
 	route := f.String("route", "", "registration route to revoke")
-	if f.Parse(args[1:]) != nil || f.NArg() != 0 || *path == "" {
+	id := f.String("id", "", "nonsecret invitation ID to cancel; does not revoke a redeemed route")
+	ttl := f.Duration("ttl", 5*time.Minute, "invitation lifetime: 30s to 15m")
+	if err := f.Parse(args[1:]); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		return 2
+	}
+	if f.NArg() != 0 || *path == "" {
+		fmt.Fprintln(errOut, "Provide --config /absolute/private/config.json; use COMMAND --help for options.")
 		return 2
 	}
 	fail := func(e error) int { fmt.Fprintln(errOut, e); return 2 }
@@ -51,7 +71,64 @@ func run(args []string, out, errOut io.Writer) int {
 	if e != nil {
 		return fail(e)
 	}
-	switch args[0] {
+	switch op {
+	case "invite":
+		// Prevent accidental logging of a live registration capability.
+		if *bundle == "" {
+			terminal, ok := out.(*os.File)
+			if !ok {
+				return fail(fmt.Errorf("use a private terminal or --out FILE for invitation output"))
+			}
+			var state syscall.Termios
+			_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, terminal.Fd(), syscall.TCGETS, uintptr(unsafe.Pointer(&state)))
+			if errno != 0 {
+				return fail(fmt.Errorf("use a private terminal or --out FILE"))
+			}
+		}
+		i, err := broker.Invite(c, *name, *ttl, time.Now())
+		if err != nil {
+			return fail(err)
+		}
+		encoded, _ := i.Encode()
+		if *bundle != "" {
+			if err = broker.WriteNew(*bundle, []byte(encoded+"\n")); err != nil {
+				_ = broker.RevokeInvitation(c, i.ID)
+				return fail(err)
+			}
+			fmt.Fprintln(out, "Private invitation written. ID:", i.ID, "Expires:", time.UnixMilli(i.ExpiresAt).UTC().Format(time.RFC3339))
+		} else {
+			fmt.Fprintln(out, "Private single-use relay invitation; copy privately, never log or share publicly. Relay:", i.Origin)
+			fmt.Fprintln(out, encoded)
+		}
+		return 0
+	case "invitations list":
+		r, err := broker.LoadRegistry(c.Registry, c.MaxRegistrations)
+		if err != nil {
+			return fail(err)
+		}
+		for _, i := range r.Invitations {
+			state := "available"
+			if i.RedeemedAt > 0 {
+				state = "redeemed (recovery only)"
+			}
+			if time.Now().UnixMilli() >= i.ExpiresAt {
+				state = "expired"
+				if i.RedeemedAt > 0 && time.Now().Before(time.UnixMilli(i.RedeemedAt).Add(broker.RecoveryLifetime)) {
+					state = "redeemed (recovery only)"
+				}
+			}
+			fmt.Fprintln(out, i.ID, i.Name, time.UnixMilli(i.ExpiresAt).UTC().Format(time.RFC3339), state)
+		}
+		return 0
+	case "invitations revoke":
+		if !protocol.Route(*id) {
+			return fail(protocol.ErrInvalid)
+		}
+		if err := broker.RevokeInvitation(c, *id); err != nil {
+			return fail(err)
+		}
+		fmt.Fprintln(out, "Invitation and recovery canceled. An already issued registration is unchanged; use revoke --route to revoke it.")
+		return 0
 	case "register":
 		id, e := broker.Register(c, *name, *bundle)
 		if e != nil {

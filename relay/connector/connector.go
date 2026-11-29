@@ -48,6 +48,11 @@ func (c Connector) Run(ctx context.Context) error {
 		c.Client = &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 8 * time.Second, MaxResponseHeaderBytes: 8192, MaxIdleConns: 2, MaxIdleConnsPerHost: 2, MaxConnsPerHost: 10}}
 		defer c.Client.CloseIdleConnections()
 	}
+	// Registration capabilities must never follow a relay redirect, including
+	// redirects to a sibling host that net/http might otherwise trust.
+	copyClient := *c.Client
+	copyClient.CheckRedirect = func(*http.Request, []*http.Request) error { return errors.New("relay redirects are prohibited") }
+	c.Client = &copyClient
 	attempt := 0
 	for ctx.Err() == nil {
 		c.status("connecting")
@@ -59,7 +64,9 @@ func (c Connector) Run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			break
 		}
-		c.status("unavailable")
+		if !errors.Is(err, ErrRegistrationRejected) {
+			c.status("unavailable")
+		}
 		if time.Since(start) > time.Minute {
 			attempt = 0
 		}

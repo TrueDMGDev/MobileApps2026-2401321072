@@ -1,8 +1,27 @@
 # Deckline Relay
 
-A regular-user, self-hosted opaque WSS broker for Deckline 0.5.0. Application traffic retains
+A regular-user, self-hosted opaque WSS broker for Deckline 0.5.1. Application traffic retains
 end-to-end agent TLS, exact certificate pinning, SAN verification and independent client
 credentials. Read [PROTOCOL.md](PROTOCOL.md) before provisioning. No account service is required.
+
+## Recommended registration: operator invitations
+
+After the operator has configured the relay, use `deckline-relay invite --config FILE
+--name Desktop` in a private terminal. Privately copy the `DLI1:` invitation to the
+agent and run `decklined relay connect`. This replaces registration-bundle transfer
+for normal onboarding. See [complete onboarding](../agent/ONBOARDING.md),
+[invitation protocol](PROTOCOL.md#operator-invitations-and-recovery) and the
+[manual upgrade procedure](packaging/UPGRADE.md). No public unrestricted registration
+or web administration service is provided.
+
+```sh
+deckline-relay invitations list --config /absolute/private/config.json
+deckline-relay invitations revoke --config /absolute/private/config.json --id INVITATION_ID
+```
+
+Creation/revocation is recognized by a running relay without restarting it. Canceling
+an invitation/receipt does not revoke an already issued route; use `revoke --route`.
+No invitation or recovery plaintext is retained in the relay registry.
 
 ## Build and configure
 
@@ -46,7 +65,8 @@ decklined serve --state-dir /absolute/agent/state
 The destination **must** be one of that agent's configured concrete API listeners, including
 its port. Use its actual address rather than assuming the example. No new inbound port is
 opened for relay connectivity. Logs show connecting/registered/unavailable/stopped without
-secrets; `relay status` shows configuration only, not proof of availability. Direct API service
+secrets; `relay status` shows redacted configuration and current connector state through the
+private local control socket when the agent is running; otherwise live state is unverified. Direct API service
 and telemetry collection continue when the relay is down. A changed listener configuration
 requires updating the locally restricted relay destination as well.
 
@@ -88,7 +108,8 @@ service. Manual Disconnect suppresses auto-reconnect until explicit Connect for 
 
 This closes that registration's control and data connections within about one second. Other
 routes remain independent. It does not revoke application clients; use decklined's existing
-`clients revoke CLIENT_ID`. No public registration/list/revoke API exists.
+`clients revoke CLIENT_ID`. Only invitation-gated HTTPS redemption is exposed. There is no public list/revoke
+or unrestricted registration API.
 
 Stop the relay before copying its config and registry to a protected backup. Back up direct TLS
 keys privately if used, and agent-side registration bundles separately. Registry hashes cannot

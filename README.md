@@ -3,7 +3,8 @@
 ## Идея
 
 Deckline е Android приложение за персонализируеми панели за Linux компютри.
-Текущият етап **M3.2 (0.5.0, versionCode 5)** добавя self-hosted relay и remote connectivity,
+Текущият етап **M3.2.1 (0.5.1, versionCode 6)** усъвършенства secure onboarding,
+configuration и invitation-based relay registration върху M3.2 remote connectivity,
 като запазва QR сдвояването с краткоживеещ
 еднократен enrollment secret, отделни client credentials, множество устройства
 и проверени direct endpoints. Запазени са ръчната TLS връзка и реалните
@@ -119,8 +120,8 @@ Room migration 2→3 не пренаписва съществуващи encrypte
 endpoints се добавят/проверяват с QR и могат да се премахнат независимо.
 
 [Relay инструкции](relay/README.md), [protocol и threat model](relay/PROTOCOL.md),
-[ръчни LXC/NPM стъпки](relay/packaging/MANUAL-LXC.md). `relay.kirovv.site` е предложен
-hostname. Public deployment и genuine mobile-data acceptance не следват от локалните
+[ръчни LXC/NPM стъпки](relay/packaging/MANUAL-LXC.md). Използвайте собствен HTTPS
+relay origin. Public authenticated WSS и genuine mobile-data acceptance не следват от локалните
 TLS fixture тестове и изискват отделна проверка. Няма автоматична инсталация или промени
 по DNS, VPN, firewall, router, Proxmox или NPM. M3.3 действия/media не са реализирани.
 
@@ -232,3 +233,19 @@ Debug APK: `app/build/outputs/apk/debug/app-debug.apk` след `assembleDebug`.
 студентът преглежда, разбира и управлява всички реални Git промени. Локалните
 planning документи остават excluded. Няма автоматично staging, commits, branch
 промени, push или merge.
+
+
+### M3.2.1 secure onboarding
+
+Recommended agent commands: `decklined setup`, `config show/get/set/validate`,
+`relay connect/disconnect/reconnect/status`, and `doctor`. Local setup works offline.
+A relay administrator issues a short-lived single-use invitation; the agent redeems
+it over verified HTTPS, with independently protected lost-response recovery. No
+account, SSH access, credential-bundle transfer or manual JSON editing is needed by
+the agent user. Existing identity, paired clients and local dashboards are preserved.
+
+See the [complete CLI and onboarding guide](agent/ONBOARDING.md),
+[invitation security model](relay/PROTOCOL.md#operator-invitations-and-recovery), and
+[manual existing-relay upgrade](relay/packaging/UPGRADE.md). Public authenticated
+relay connectivity and genuine mobile-data pairing remain separate acceptance gates.
+No public deployment is performed by development commands.

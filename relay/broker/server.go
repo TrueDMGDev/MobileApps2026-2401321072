@@ -141,6 +141,10 @@ func (s *Server) allowed(key string) bool {
 }
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if r.URL.Path == protocol.RedeemPath {
+		s.redeemHTTP(w, r)
+		return
+	}
 	if r.Method != "GET" || r.URL.RawQuery != "" {
 		http.Error(w, "rejected", 400)
 		return

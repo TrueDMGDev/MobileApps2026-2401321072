@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"github.com/TrueDMGDev/MobileApps2026-2401321072/relay/broker"
 	"github.com/TrueDMGDev/MobileApps2026-2401321072/relay/connector"
+	"github.com/TrueDMGDev/MobileApps2026-2401321072/relay/enrollment"
 	"github.com/TrueDMGDev/MobileApps2026-2401321072/relay/protocol"
 	"github.com/coder/websocket"
 	"math/big"
@@ -125,15 +126,22 @@ func main() {
 	roots.AddCert(cert)
 	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}}}
 	defer client.CloseIdleConnections()
+	ln, e := net.Listen("tcp", "127.0.0.1:18446")
+	if e != nil {
+		panic(e)
+	}
+	server := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	go server.Serve(tls.NewListener(broker.LimitListener(ln, 32), &tls.Config{Certificates: []tls.Certificate{outer}, MinVersion: tls.VersionTLS12}))
 	registrations := []protocol.Registration{}
-	for i, destination := range []string{api.Listener.Addr().String(), bad.Listener.Addr().String()} {
-		path := filepath.Join(dir, fmt.Sprintf("bundle-%d.json", i))
-		if _, e := broker.Register(cfg, "Isolated fixture", path); e != nil {
-			panic(e)
+	for _, destination := range []string{api.Listener.Addr().String(), bad.Listener.Addr().String()} {
+		invitation, err := broker.Invite(cfg, "Isolated fixture", 5*time.Minute, time.Now())
+		if err != nil {
+			panic(err)
 		}
-		raw, _ := os.ReadFile(path)
-		var reg protocol.Registration
-		json.Unmarshal(raw, &reg)
+		reg, err := enrollment.Redeem(ctx, invitation, protocol.Random(32), client)
+		if err != nil {
+			panic(err)
+		}
 		registrations = append(registrations, reg)
 		go func() {
 			_ = (connector.Connector{Registration: reg, Destination: destination, Allowed: []string{destination}, Client: client}).Run(ctx)
@@ -143,12 +151,6 @@ func main() {
 	raw, _ := json.Marshal(metadata)
 	os.WriteFile(filepath.Join(dir, "fixture.json"), raw, 0600)
 	os.WriteFile(filepath.Join(dir, "outer.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: outerDer}), 0600)
-	ln, e := net.Listen("tcp", "127.0.0.1:18446")
-	if e != nil {
-		panic(e)
-	}
-	server := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
-	go server.Serve(tls.NewListener(broker.LimitListener(ln, 32), &tls.Config{Certificates: []tls.Certificate{outer}, MinVersion: tls.VersionTLS12}))
 	fmt.Println("Loopback-only production broker/connector fixture ready; test metadata is private.")
 	<-ctx.Done()
 	b.Close()

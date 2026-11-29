@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -17,7 +19,7 @@ func TestRun(t *testing.T) {
 		{"no args", nil, 0, "Read-only telemetry over authenticated HTTPS/WSS", ""},
 		{"help", []string{"--help"}, 0, "", "Usage: decklined"},
 		{"short help", []string{"-h"}, 0, "", "Usage: decklined"},
-		{"version", []string{"--version"}, 0, "decklined 0.5.0", ""},
+		{"version", []string{"--version"}, 0, "decklined 0.5.1", ""},
 		{"default validation", []string{"--check-config"}, 0, "Configuration valid. No listener started.", ""},
 		{"custom validation", []string{"--check-config", "--name", "My PC", "--listen", "[::1]:8765"}, 0, "Configuration valid.", ""},
 		{"wildcard", []string{"--check-config", "--listen", "0.0.0.0:8765"}, 2, "", "invalid configuration"},
@@ -44,5 +46,27 @@ func TestRun(t *testing.T) {
 				t.Fatalf("failure printed success output: %s", &stdout)
 			}
 		})
+	}
+}
+
+func TestLegacySecretsAreRedactedUnlessExplicitlyAuthorized(t *testing.T) {
+	var out, errOut bytes.Buffer
+	dir := filepath.Join(t.TempDir(), "state")
+	if code := run([]string{"init", "--state-dir", dir}, &out, &errOut); code != 0 {
+		t.Fatal(errOut.String())
+	}
+	hash, e := os.ReadFile(filepath.Join(dir, "token.sha256"))
+	if e != nil || string(hash) != "revoked" {
+		t.Fatal("default init left shared access enabled")
+	}
+	if code := run([]string{"rotate-token", "--state-dir", dir}, &out, &errOut); code == 0 {
+		t.Fatal("implicit legacy rotation")
+	}
+	if code := run([]string{"rotate-token", "--state-dir", dir, "--show-legacy-token"}, &out, &errOut); code == 0 {
+		t.Fatal("legacy secret redirected")
+	}
+	after, _ := os.ReadFile(filepath.Join(dir, "token.sha256"))
+	if !bytes.Equal(hash, after) {
+		t.Fatal("rejected display mutated credential")
 	}
 }

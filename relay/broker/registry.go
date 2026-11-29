@@ -24,8 +24,9 @@ type Entry struct {
 	AdmissionHash string `json:"admissionHash"`
 }
 type Registry struct {
-	Version int     `json:"version"`
-	Entries []Entry `json:"entries"`
+	Version     int               `json:"version"`
+	Entries     []Entry           `json:"entries"`
+	Invitations []InvitationEntry `json:"invitations,omitempty"`
 }
 
 func hash(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
@@ -38,7 +39,7 @@ func LoadRegistry(path string, max int) (Registry, error) {
 	if e != nil {
 		return r, e
 	}
-	if protocol.StrictJSON(b, &r, 512*1024) != nil || r.Version != 1 || len(r.Entries) > max {
+	if protocol.StrictJSON(b, &r, 512*1024) != nil || r.Version != 1 || len(r.Entries) > max || len(r.Invitations) > MaxInvitations {
 		return r, protocol.ErrInvalid
 	}
 	seen := map[string]bool{}
@@ -47,6 +48,13 @@ func LoadRegistry(path string, max int) (Registry, error) {
 			return r, protocol.ErrInvalid
 		}
 		seen[v.Route] = true
+	}
+	seen = map[string]bool{}
+	for _, v := range r.Invitations {
+		if !v.valid() || seen[v.ID] {
+			return r, protocol.ErrInvalid
+		}
+		seen[v.ID] = true
 	}
 	return r, nil
 }
@@ -59,8 +67,18 @@ func update(c Config, fn func(*Registry) error) error {
 		return e
 	}
 	defer f.Close()
-	if e = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); e != nil {
-		return errors.New("registry busy")
+	// The same lock protects CLI writes and HTTP redemption. Critical sections
+	// contain only bounded local file operations, never network I/O.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		e = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if e == nil {
+			break
+		}
+		if (e != syscall.EWOULDBLOCK && e != syscall.EAGAIN) || time.Now().After(deadline) {
+			return errors.New("registry busy; retry")
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 	defer syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 	r, e := LoadRegistry(c.Registry, c.MaxRegistrations)
@@ -97,7 +115,7 @@ func update(c Config, fn func(*Registry) error) error {
 }
 func Initialize(c Config) error { return update(c, func(r *Registry) error { return nil }) }
 func Register(c Config, name, out string) (string, error) {
-	if name == "" || len(name) > 80 {
+	if !labelValid(name) {
 		return "", protocol.ErrInvalid
 	}
 	reg := protocol.Registration{Version: 1, URL: c.PublicURL, Route: protocol.Random(16), AgentToken: protocol.Random(32), Admission: protocol.Random(32)}

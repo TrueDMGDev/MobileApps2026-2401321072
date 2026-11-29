@@ -10,6 +10,7 @@ import (
 	"github.com/TrueDMGDev/MobileApps2026-2401321072/agent/internal/telemetry"
 	"github.com/TrueDMGDev/MobileApps2026-2401321072/relay/broker"
 	"github.com/TrueDMGDev/MobileApps2026-2401321072/relay/connector"
+	"github.com/TrueDMGDev/MobileApps2026-2401321072/relay/enrollment"
 	"github.com/TrueDMGDev/MobileApps2026-2401321072/relay/protocol"
 	"github.com/coder/websocket"
 	"io"
@@ -25,6 +26,10 @@ import (
 )
 
 func TestRealAPIEnrollmentTelemetryAndRevocationThroughRelay(t *testing.T) {
+	t.Run("manual registration compatibility", func(t *testing.T) { testRealAPIRelay(t, false) })
+	t.Run("invitation onboarding", func(t *testing.T) { testRealAPIRelay(t, true) })
+}
+func testRealAPIRelay(t *testing.T, invite bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	state := filepath.Join(t.TempDir(), "agent")
@@ -52,24 +57,40 @@ func TestRealAPIEnrollmentTelemetryAndRevocationThroughRelay(t *testing.T) {
 	dir := t.TempDir()
 	os.Chmod(dir, 0700)
 	cfg := broker.Default(dir)
+	outer := httptest.NewUnstartedServer(nil)
+	cfg.PublicURL = "https://" + outer.Listener.Addr().String()
 	broker.Initialize(cfg)
 	b, e := broker.New(ctx, cfg)
 	if e != nil {
 		t.Fatal(e)
 	}
 	defer b.Close()
-	outer := httptest.NewTLSServer(b)
+	outer.Config.Handler = b
+	outer.StartTLS()
 	defer outer.Close()
 	cfg.PublicURL = outer.URL
 	bundle := filepath.Join(dir, "registration")
-	if _, e = broker.Register(cfg, "Agent", bundle); e != nil {
-		t.Fatal(e)
-	}
-	raw, _ := os.ReadFile(bundle)
 	var reg protocol.Registration
-	json.Unmarshal(raw, &reg)
 	before, _ := os.ReadFile(filepath.Join(state, "agent.json"))
-	if e = store.ConfigureRelay(bundle, destination); e != nil {
+	if invite {
+		i, err := broker.Invite(cfg, "Agent", 5*time.Minute, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		reg, e = enrollment.Redeem(ctx, i, protocol.Random(32), outer.Client())
+		if e != nil {
+			t.Fatal(e)
+		}
+		e = store.Mutate(func() error { return store.SaveRelay(reg, destination) })
+	} else {
+		if _, e = broker.Register(cfg, "Agent", bundle); e != nil {
+			t.Fatal(e)
+		}
+		raw, _ := os.ReadFile(bundle)
+		json.Unmarshal(raw, &reg)
+		e = store.ConfigureRelay(bundle, destination)
+	}
+	if e != nil {
 		t.Fatal(e)
 	}
 	after, _ := os.ReadFile(filepath.Join(state, "agent.json"))

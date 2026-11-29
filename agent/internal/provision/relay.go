@@ -17,6 +17,7 @@ import (
 type RelaySettings struct {
 	Registration protocol.Registration `json:"registration"`
 	Destination  string                `json:"destination"`
+	Disabled     bool                  `json:"disabled,omitempty"`
 }
 type PairRelay struct {
 	URL       string `json:"url"`
@@ -67,7 +68,7 @@ func (s Store) ConfigureRelay(bundle, destination string) error {
 	if protocol.StrictJSON(b, &reg, 4096) != nil || reg.Validate() != nil {
 		return ErrStore
 	}
-	c := RelaySettings{reg, destination}
+	c := RelaySettings{Registration: reg, Destination: destination}
 	if e = (connector.Connector{Registration: reg, Destination: destination, Allowed: settings.Addresses()}).Validate(); e != nil {
 		return e
 	}
@@ -79,7 +80,7 @@ func (s Store) RelayPairing(p Pairing, directOnly bool) (Pairing, error) {
 	if e != nil {
 		return p, e
 	}
-	if c != nil && !directOnly {
+	if c != nil && !c.Disabled && !directOnly {
 		p.Version = 2
 		p.TLSEndpoint = p.Endpoints[0].URL
 		p.Relay = &PairRelay{c.Registration.URL, c.Registration.Route, c.Registration.Admission}

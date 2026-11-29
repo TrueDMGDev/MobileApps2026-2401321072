@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -22,12 +23,18 @@ import (
 	"github.com/TrueDMGDev/MobileApps2026-2401321072/agent/internal/telemetry"
 )
 
-const version = "0.5.0"
+const version = "0.5.1"
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		switch args[0] {
+		case "setup":
+			return setupCommand(args[1:], os.Stdin, stdout, stderr)
+		case "config":
+			return configCommand(args[1:], stdout, stderr)
+		case "doctor":
+			return doctorCommand(args[1:], stdout, stderr)
 		case "relay":
 			return relayCommand(args[1:], stdout, stderr)
 		case "clients":
@@ -44,7 +51,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	f.StringVar(&cfg.Name, "name", cfg.Name, "agent display name")
 	f.StringVar(&cfg.ListenAddress, "listen", cfg.ListenAddress, "specific numeric IP:port; never wildcard")
 	f.Usage = func() {
-		fmt.Fprintln(f.Output(), "Usage: decklined [--help | --version | --check-config [--name NAME] [--listen IP:PORT]]\nCommands: init, configure, serve, pair, clients list, clients revoke CLIENT_ID, fingerprint, rotate-token, revoke-token\nRead-only telemetry over authenticated HTTPS/WSS; no actions or media controls.")
+		fmt.Fprintln(f.Output(), "Usage: decklined [--help | --version | --check-config [--name NAME] [--listen IP:PORT]]\nCommands: setup, config show/get/set/validate, doctor, relay connect/disconnect/reconnect/status/configure, init, configure, serve, pair, clients list, clients revoke CLIENT_ID, fingerprint, rotate-token, revoke-token\nRead-only telemetry over authenticated HTTPS/WSS; no actions or media controls.")
 		f.PrintDefaults()
 	}
 	if len(args) == 0 {
@@ -95,9 +102,13 @@ func command(name string, args []string, stdout, stderr io.Writer) int {
 	var additional []string
 	endpoint := ""
 	directOnly := false
+	showLegacy := false
 	f := flag.NewFlagSet(name, flag.ContinueOnError)
 	f.SetOutput(stderr)
 	f.StringVar(&dir, "state-dir", dir, "private agent state directory")
+	if name == "init" || name == "rotate-token" {
+		f.BoolVar(&showLegacy, "show-legacy-token", false, "explicitly display a new legacy token in a private terminal; prefer QR pairing")
+	}
 	if name == "pair" {
 		f.BoolVar(&directOnly, "direct-only", false, "emit the original direct-only QR")
 		f.StringVar(&endpoint, "endpoint", "", "explicit https://IP:port matching the configured listener")
@@ -120,6 +131,12 @@ func command(name string, args []string, stdout, stderr io.Writer) int {
 	}
 	store.Dir = dir
 	fail := func(e error) int { fmt.Fprintln(stderr, e); return 2 }
+	if showLegacy {
+		terminal, ok := stdout.(*os.File)
+		if !ok || !isTerminalInput(terminal) {
+			return fail(errors.New("legacy secrets require a private interactive terminal; output cannot be redirected"))
+		}
+	}
 	switch name {
 	case "configure":
 		if e := store.Reconfigure(provision.Settings{Name: cfg.Name, Listen: cfg.ListenAddress, Interface: iface, AlsoListen: additional}); e != nil {
@@ -142,8 +159,15 @@ func command(name string, args []string, stdout, stderr io.Writer) int {
 			return fail(e)
 		}
 		fmt.Fprintln(stdout, "Certificate SHA-256:", finger)
-		fmt.Fprintln(stdout, "Legacy shared token (manual compatibility only; do not record or share logs):")
-		fmt.Fprintln(stdout, token)
+		if showLegacy {
+			fmt.Fprintln(stdout, "Legacy shared token (private; do not record):")
+			fmt.Fprintln(stdout, token)
+		} else {
+			if e := store.Revoke(); e != nil {
+				return fail(e)
+			}
+			fmt.Fprintln(stdout, "Legacy access disabled; credentials redacted. Start serve and use pair for independent client enrollment.")
+		}
 		return 0
 	case "fingerprint":
 		finger, e := store.Fingerprint()
@@ -153,6 +177,9 @@ func command(name string, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "Certificate SHA-256:", finger)
 		return 0
 	case "rotate-token":
+		if !showLegacy {
+			return fail(errors.New("use --show-legacy-token in a private terminal to authorize rotation and display the new legacy credential"))
+		}
 		token, e := store.Rotate()
 		if e != nil {
 			return fail(e)
@@ -183,7 +210,9 @@ func command(name string, args []string, stdout, stderr io.Writer) int {
 		go hub.Collect(ctx, provider)
 		info := api.Info{ID: settings.ID, Name: settings.Name, Version: version, APIVersion: 1, OS: "linux", CPUModel: provider.CPUModel(), Capabilities: []string{"telemetry", "telemetry.stream"}, GPUs: sample.GPUs, NetworkInterface: sample.NetworkInterface}
 		server := api.New(ctx, store, hub, info)
-		stopControl, e := localcontrol.Start(ctx, store)
+		var relayState atomic.Value
+		relayState.Store("not configured")
+		stopControl, e := localcontrol.StartWithStatus(ctx, store, func() string { return relayState.Load().(string) })
 		if e != nil {
 			return fail(e)
 		}
@@ -222,12 +251,15 @@ func command(name string, args []string, stdout, stderr io.Writer) int {
 			}
 		}
 		relayDone := make(chan struct{})
-		if relay != nil {
+		if relay != nil && !relay.Disabled {
 			go func() {
 				defer close(relayDone)
-				_ = (connector.Connector{Registration: relay.Registration, Destination: relay.Destination, Allowed: settings.Addresses(), Status: func(state string) { fmt.Fprintln(stdout, "Relay:", state) }}).Run(groupCtx)
+				_ = (connector.Connector{Registration: relay.Registration, Destination: relay.Destination, Allowed: settings.Addresses(), Status: func(state string) { relayState.Store(state); fmt.Fprintln(stdout, "Relay:", state) }}).Run(groupCtx)
 			}()
 		} else {
+			if relay != nil {
+				relayState.Store("disabled")
+			}
 			close(relayDone)
 		}
 		defer func() { stopAll(); <-relayDone }()
