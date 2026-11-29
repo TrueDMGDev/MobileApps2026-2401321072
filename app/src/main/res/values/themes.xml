@@ -1,0 +1,17 @@
+<resources>
+    <style name="Theme.Deckline" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="materialButtonStyle">@style/Deckline.FilledButton</item>
+        <item name="colorPrimary">@color/deckline_primary</item>
+        <item name="colorOnPrimary">@color/deckline_on_primary</item>
+        <item name="colorPrimaryContainer">@color/deckline_primary_container</item>
+        <item name="colorOnPrimaryContainer">@color/deckline_on_primary_container</item>
+        <item name="colorSecondaryContainer">@color/deckline_primary_container</item>
+        <item name="colorOnSecondaryContainer">@color/deckline_on_primary_container</item>
+        <item name="colorSurface">@color/deckline_surface</item>
+        <item name="colorOnSurface">@color/deckline_on_surface</item>
+        <item name="colorSurfaceVariant">@color/deckline_surface_variant</item>
+        <item name="colorOnSurfaceVariant">@color/deckline_on_surface_variant</item>
+        <item name="android:colorBackground">@color/deckline_surface</item>
+        <item name="colorOnBackground">@color/deckline_on_surface</item>
+    </style>
+</resources>

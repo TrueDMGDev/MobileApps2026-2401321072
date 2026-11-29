@@ -1,0 +1,4 @@
+<full-backup-content>
+    <exclude domain="root" path="credentials/" />
+    <exclude domain="sharedpref" path="credentials.xml" />
+</full-backup-content>

@@ -33,3 +33,14 @@ google-services.json
 
 # Android Profiling
 *.hprof
+
+# Local agent configuration and credentials
+/agent/config.local.json
+/agent/secrets/
+/agent/bin/
+/agent/coverage.out
+*.pem
+*.key
+.env
+.env.*
+!.env.example

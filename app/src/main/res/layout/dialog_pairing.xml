@@ -1,0 +1,12 @@
+<androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="24dp">
+        <TextView android:id="@+id/pair_status" android:layout_width="match_parent" android:layout_height="wrap_content" android:textIsSelectable="false" />
+        <TextView android:id="@+id/fingerprint" android:layout_width="match_parent" android:layout_height="wrap_content" android:fontFamily="monospace" android:textIsSelectable="true" android:paddingTop="12dp" />
+        <com.google.android.material.button.MaterialButton android:id="@+id/verify" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/verify_fingerprint" />
+        <com.google.android.material.textfield.TextInputLayout android:id="@+id/token_layout" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="@string/pairing_token" android:visibility="gone">
+            <com.google.android.material.textfield.TextInputEditText android:id="@+id/token" android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="textPassword" android:singleLine="true" android:saveEnabled="false" android:importantForAutofill="no" android:maxLength="43" />
+        </com.google.android.material.textfield.TextInputLayout>
+        <com.google.android.material.button.MaterialButton android:id="@+id/authenticate" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/pair_authenticate" android:visibility="gone" />
+    </LinearLayout>
+</androidx.core.widget.NestedScrollView>
