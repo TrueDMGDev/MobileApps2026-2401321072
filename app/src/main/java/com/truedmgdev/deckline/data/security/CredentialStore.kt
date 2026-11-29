@@ -23,7 +23,10 @@ class Credentials(
     val endpoint: String,
     val agentId: String,
     val certificate: ByteArray,
-    val token: String
+    val token: String,
+    val clientId: String? = null,
+    val allowedEndpoints: List<String> = listOf(endpoint),
+    val legacyRecord: Boolean = false
 )
 
 interface DeviceCredentials {
@@ -90,8 +93,16 @@ class CredentialStore internal constructor(context: Context, private val alias: 
         try {
             require(credential.endpoint == endpoint(device))
             directory.mkdirs()
+            val header = JSONObject().put("id", credential.agentId).put(
+                "trust",
+                com.truedmgdev.deckline.data.remote.TrustedTransport.fingerprint(
+                    credential.certificate
+                )
+            )
+                .toString().toByteArray()
+            require(header.size <= 1024)
             val cipher = encryptionCipher().apply {
-                updateAAD("${device.id}|${credential.endpoint}".toByteArray())
+                updateAAD("${device.id}|${credential.endpoint}|".toByteArray() + header)
             }
             val json = JSONObject().put(
                 "endpoint",
@@ -104,7 +115,9 @@ class CredentialStore internal constructor(context: Context, private val alias: 
                         android.util.Base64.NO_WRAP
                     )
                 )
-                .put("token", credential.token).toString().toByteArray()
+                .put("token", credential.token).put("clientId", credential.clientId)
+                .put("allowedEndpoints", org.json.JSONArray(credential.allowedEndpoints))
+                .toString().toByteArray()
             val encrypted = try {
                 cipher.doFinal(json)
             } finally {
@@ -113,7 +126,9 @@ class CredentialStore internal constructor(context: Context, private val alias: 
             val target = file(device.id)
             val stream = target.startWrite()
             try {
-                stream.write(byteArrayOf(1, cipher.iv.size.toByte()))
+                stream.write(byteArrayOf(2, cipher.iv.size.toByte()))
+                stream.write(byteArrayOf((header.size shr 8).toByte(), header.size.toByte()))
+                stream.write(header)
                 stream.write(cipher.iv)
                 stream.write(encrypted)
                 target.finishWrite(stream)
@@ -148,27 +163,77 @@ class CredentialStore internal constructor(context: Context, private val alias: 
                 }
                 out.toByteArray().also { require(it.size <= 16384) }
             }
-            require(bytes.size > 30 && bytes[0] == 1.toByte() && bytes[1] == 12.toByte())
+            require(bytes.size > 30 && bytes[0] in byteArrayOf(1, 2) && bytes[1] == 12.toByte())
+            val version = bytes[0].toInt()
+            val headerSize = if (version ==
+                2
+            ) {
+                ((bytes[2].toInt() and 255) shl 8) + (bytes[3].toInt() and 255)
+            } else {
+                0
+            }
+            require(headerSize in 0..1024)
+            val offset = if (version == 2) 4 + headerSize else 2
+            require(bytes.size > offset + 28)
+            val header = if (version == 2) bytes.copyOfRange(4, offset) else byteArrayOf()
             val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
                 init(
                     Cipher.DECRYPT_MODE,
                     key(false),
-                    GCMParameterSpec(128, bytes.copyOfRange(2, 14))
+                    GCMParameterSpec(
+                        128,
+                        bytes.copyOfRange(
+                            offset,
+                            offset + 12
+                        )
+                    )
                 )
-                updateAAD("${device.id}|${endpoint(device)}".toByteArray())
+                updateAAD(
+                    if (version == 1) {
+                        "${device.id}|${endpoint(device)}".toByteArray()
+                    } else {
+                        "${device.id}|${endpoint(device)}|".toByteArray() + header
+                    }
+                )
             }
-            val clear = cipher.doFinal(bytes.copyOfRange(14, bytes.size))
-            val json = JSONObject(String(clear))
-            clear.fill(0)
+            val clear = cipher.doFinal(bytes.copyOfRange(offset + 12, bytes.size))
+            val json = try {
+                JSONObject(String(clear))
+            } finally {
+                clear.fill(0)
+            }
             require(json.getString("endpoint") == endpoint(device))
+            val agentId = json.getString("id")
+            val certificate = android.util.Base64.decode(
+                json.getString("certificate"),
+                android.util.Base64.NO_WRAP
+            )
+            if (version == 2) {
+                val metadata = JSONObject(String(header))
+                require(metadata.getString("id") == agentId)
+                require(
+                    metadata.getString("trust") ==
+                        com.truedmgdev.deckline.data.remote.TrustedTransport.fingerprint(
+                            certificate
+                        )
+                )
+                require(device.agentId == null || device.agentId == agentId)
+                require(
+                    device.fingerprint == null || device.fingerprint == metadata.getString("trust")
+                )
+            }
+            val endpoints = json.optJSONArray("allowedEndpoints")?.let { a ->
+                (0 until a.length()).map { a.getString(it) }
+            } ?: listOf(endpoint(device))
+            require(endpoints.size in 1..8)
             return Credentials(
                 endpoint(device),
-                json.getString("id"),
-                android.util.Base64.decode(
-                    json.getString("certificate"),
-                    android.util.Base64.NO_WRAP
-                ),
-                json.getString("token")
+                agentId,
+                certificate,
+                json.getString("token"),
+                json.optString("clientId").takeIf { it.isNotEmpty() && it != "null" },
+                endpoints,
+                version == 1
             )
         } catch (_: Exception) {
             target.delete()

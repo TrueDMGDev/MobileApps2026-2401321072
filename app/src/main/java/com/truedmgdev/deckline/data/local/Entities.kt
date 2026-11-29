@@ -14,7 +14,13 @@ data class DeviceEntity(
     val host: String,
     val port: Int,
     val createdAt: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
+    val agentId: String? = null,
+    val fingerprint: String? = null,
+    val agentName: String? = null,
+    val hardware: String? = null,
+    val credentialKind: String? = null,
+    val lastConnected: Long? = null
 )
 
 @Entity(
@@ -71,5 +77,29 @@ data class DeviceWorkspace(
         entity = DashboardEntity::class,
         parentColumn = "id",
         entityColumn = "deviceId"
-    ) val dashboards: List<DashboardWithWidgets>
+    ) val dashboards: List<DashboardWithWidgets>,
+    @Relation(parentColumn = "id", entityColumn = "deviceId") val endpoints: List<EndpointEntity>
+)
+
+@Entity(
+    tableName = "endpoints",
+    foreignKeys = [
+        ForeignKey(
+            entity = DeviceEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["deviceId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("deviceId")]
+)
+data class EndpointEntity(
+    @PrimaryKey val id: String,
+    val deviceId: String,
+    val host: String,
+    val port: Int,
+    val label: String,
+    val priority: Int,
+    val transport: String,
+    val verified: Boolean
 )

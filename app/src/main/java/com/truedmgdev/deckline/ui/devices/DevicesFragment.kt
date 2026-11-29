@@ -15,6 +15,7 @@ import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.navigation.fragment.findNavController
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.truedmgdev.deckline.R
@@ -29,12 +30,14 @@ import com.truedmgdev.deckline.ui.RecordRow
 import com.truedmgdev.deckline.ui.WorkspaceViewModel
 import com.truedmgdev.deckline.ui.label
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 @AndroidEntryPoint
 class DevicesFragment : Fragment(R.layout.fragment_devices) {
     private val viewModel: WorkspaceViewModel by activityViewModels()
     private val connection: ConnectionViewModel by activityViewModels()
+    private val management: DeviceManagementViewModel by activityViewModels()
     private var pending: (() -> Unit)? = null
     private val permission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -43,7 +46,7 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
             if (granted) action?.invoke() else connection.repository.permissionDenied()
         }
     private fun withPermission(action: () -> Unit) {
-        if (connection.repository.permitted()) {
+        if (android.os.Build.VERSION.SDK_INT < 37 || connection.repository.permitted()) {
             action()
             return
         }
@@ -84,19 +87,37 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
                 R.string.disconnect,
                 R.string.re_pair,
                 R.string.unpair,
-                R.string.device_information
+                R.string.device_information,
+                R.string.endpoints,
+                R.string.open_workspace,
+                R.string.scan_qr
             )
         val popup = PopupMenu(requireContext(), anchor)
         labels.forEachIndexed { index, label -> popup.menu.add(0, index, index, label) }
         popup.menu.getItem(2).isEnabled = connection.repository.state.value.deviceId == device.id
         popup.setOnMenuItemClickListener { item ->
             when (item.itemId) {
-                0, 3 -> withPermission {
-                    viewModel.selectDevice(device.id)
-                    connection.repository.select(device)
-                    connection.repository.disconnect()
-                    connection.begin(device)
-                    PairingDialog().show(parentFragmentManager, "pairing")
+                0, 3 -> {
+                    val begin = {
+                        withPermission {
+                            viewModel.selectDevice(device.id)
+                            connection.repository.select(device)
+                            connection.repository.disconnect()
+                            connection.begin(device)
+                            PairingDialog().show(parentFragmentManager, "pairing")
+                        }
+                    }
+                    if (device.agentId !=
+                        null
+                    ) {
+                        MaterialAlertDialogBuilder(requireContext()).setTitle(R.string.re_pair)
+                            .setMessage(
+                                R.string.re_pair_reason
+                            ).setNegativeButton(R.string.cancel, null)
+                            .setPositiveButton(R.string.continue_action) { _, _ -> begin() }.show()
+                    } else {
+                        begin()
+                    }
                 }
 
                 1 -> withPermission {
@@ -115,6 +136,15 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
                         ->
                         connection.repository.unpair(device)
                     }.show()
+
+                6 -> endpoints(device)
+
+                7 -> {
+                    viewModel.selectDevice(device.id)
+                    findNavController().navigate(R.id.dashboard)
+                }
+
+                8 -> ScannerDialog.forProfile(device.id).show(parentFragmentManager, "scanner")
 
                 5 -> {
                     val state = connection.repository.state.value
@@ -143,6 +173,67 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
             true
         }
         popup.show()
+    }
+    private fun endpoints(device: Device) {
+        val all = device.endpoints.sortedBy { it.priority }
+        val rows = all.map {
+            getString(
+                R.string.endpoint_verified,
+                it.label,
+                it.host,
+                it.port,
+                getString(if (it.verified) R.string.verified else R.string.unverified)
+            )
+        } +
+            getString(R.string.add_endpoint)
+        MaterialAlertDialogBuilder(
+            requireContext()
+        ).setTitle(R.string.endpoints).setItems(rows.toTypedArray()) {
+                _,
+                index
+            ->
+            if (index ==
+                all.size
+            ) {
+                withPermission {
+                    EndpointDialog.create(device.id).show(parentFragmentManager, "endpoint")
+                }
+            } else {
+                val endpoint = all[index]
+                val choices = if (endpoint.verified) {
+                    arrayOf(
+                        getString(R.string.endpoint_preferred),
+                        getString(R.string.endpoint_remove)
+                    )
+                } else {
+                    arrayOf(getString(R.string.pair_device))
+                }
+                MaterialAlertDialogBuilder(
+                    requireContext()
+                ).setTitle(rows[index]).setItems(choices) {
+                        _,
+                        action
+                    ->
+                    when {
+                        !endpoint.verified -> withPermission {
+                            connection.begin(device)
+                            PairingDialog().show(parentFragmentManager, "pairing")
+                        }
+
+                        action == 0 -> management.prefer(device, endpoint.id)
+
+                        endpoint.host == device.host &&
+                            endpoint.port == device.port -> MaterialAlertDialogBuilder(
+                            requireContext()
+                        ).setMessage(
+                            R.string.endpoint_primary
+                        ).setPositiveButton(android.R.string.ok, null).show()
+
+                        else -> management.remove(device, endpoint.id)
+                    }
+                }.show()
+            }
+        }.setNegativeButton(R.string.cancel, null).show()
     }
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         val b = FragmentDevicesBinding.bind(view)
@@ -178,25 +269,103 @@ class DevicesFragment : Fragment(R.layout.fragment_devices) {
         }
         b.items.layoutManager = LinearLayoutManager(requireContext())
         b.items.adapter = adapter
-        b.addDevice.setOnClickListener {
+        parentFragmentManager.setFragmentResultListener("manual-device", viewLifecycleOwner) {
+                _,
+                _
+            ->
             EditorDialog.create("device").show(parentFragmentManager, "editor")
+        }
+        parentFragmentManager.setFragmentResultListener("enrolled-device", viewLifecycleOwner) {
+                _,
+                _
+            ->
+            findNavController().navigate(R.id.dashboard)
+        }
+        b.addDevice.setOnClickListener {
+            MaterialAlertDialogBuilder(requireContext()).setTitle(R.string.add_device)
+                .setItems(
+                    arrayOf(getString(R.string.scan_qr), getString(R.string.configure_manually))
+                ) {
+                        _,
+                        choice
+                    ->
+                    if (choice == 0) {
+                        ScannerDialog().show(parentFragmentManager, "scanner")
+                    } else {
+                        EditorDialog.create("device").show(parentFragmentManager, "editor")
+                    }
+                }.setNegativeButton(R.string.cancel, null).show()
         }
         b.retry.setOnClickListener { viewModel.retry() }
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
-                    connection.repository.state.collect { state ->
-                        b.screenDescription.setText(state.status.label())
+                    management.error.collect { error ->
+                        if (error !=
+                            null
+                        ) {
+                            b.screenDescription.setText(error)
+                        }
                     }
                 }
-                viewModel.state.collect { state ->
+                combine(viewModel.state, connection.repository.state) { a, c ->
+                    a to c
+                }.collect { (state, active) ->
+                    b.screenDescription.text = active.activeEndpoint?.let {
+                        getString(
+                            R.string.status_with_endpoint,
+                            getString(active.status.label()),
+                            it
+                        )
+                    } ?: getString(active.status.label())
                     adapter.submitList(
-                        state.workspace.devices.map {
+                        state.workspace.devices.map { device ->
+                            val selected = device.id == active.deviceId
+                            val pairing = when (device.credentialKind) {
+                                "individual" -> R.string.device_individual
+
+                                "legacy" -> R.string.device_legacy
+
+                                else -> if (selected &&
+                                    active.status ==
+                                    com.truedmgdev.deckline.data.remote.ConnectionStatus.UNPAIRED
+                                ) {
+                                    R.string.connection_unpaired
+                                } else {
+                                    R.string.device_pairing_unknown
+                                }
+                            }
+                            val detail = listOfNotNull(
+                                device.agentName,
+                                device.hardware,
+                                getString(pairing),
+                                getString(
+                                    if (selected) {
+                                        active.status.label()
+                                    } else {
+                                        R.string.device_not_monitored
+                                    }
+                                ),
+                                device.lastConnected?.let {
+                                    getString(
+                                        R.string.last_connected,
+                                        java.text.DateFormat.getDateTimeInstance().format(
+                                            java.util.Date(it)
+                                        )
+                                    )
+                                },
+                                device.endpoints.takeIf {
+                                    it.isNotEmpty()
+                                }?.joinToString {
+                                    "${it.label}: ${it.host}:${it.port} · ${it.transport}"
+                                }
+                                    ?: getString(R.string.record_address, device.host, device.port)
+                            ).joinToString("\n")
                             RecordRow(
-                                it.id,
-                                it.name,
-                                getString(R.string.record_address, it.host, it.port),
-                                it.id == state.selection.device?.id
+                                device.id,
+                                device.name,
+                                detail,
+                                device.id == state.selection.device?.id
                             )
                         }
                     )

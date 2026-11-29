@@ -49,7 +49,8 @@ data class ConnectionState(
     val sample: Telemetry? = null,
     val history: List<Telemetry> = emptyList(),
     val stale: Boolean = true,
-    val transport: String? = null
+    val transport: String? = null,
+    val activeEndpoint: String? = null
 )
 object ConnectionPolicy {
     fun retryDelay(attempt: Int, jitter: Double): Long = (
@@ -73,7 +74,8 @@ object ConnectionPolicy {
 @Singleton
 class ConnectionRepository @Inject constructor(
     @ApplicationContext context: Context,
-    credentials: CredentialStore
+    credentials: CredentialStore,
+    registry: com.truedmgdev.deckline.data.repository.DeviceRegistry
 ) : ConnectionSession(
     credentials,
     {
@@ -85,7 +87,9 @@ class ConnectionRepository @Inject constructor(
     CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
     { System.currentTimeMillis() },
     { SystemClock.elapsedRealtime() },
-    Dispatchers.IO
+    Dispatchers.IO,
+    { device, credential, info -> registry.remember(device, credential, info) },
+    { device -> registry.clearPairing(device) }
 )
 
 open class ConnectionSession(
@@ -95,7 +99,9 @@ open class ConnectionSession(
     private val scope: CoroutineScope,
     private val now: () -> Long,
     private val elapsed: () -> Long,
-    private val worker: kotlinx.coroutines.CoroutineDispatcher
+    private val worker: kotlinx.coroutines.CoroutineDispatcher,
+    private val authenticated: suspend (Device, Credentials, AgentInfo) -> Unit = { _, _, _ -> },
+    private val clearPairing: suspend (Device) -> Unit = { credentials.erase(it.id) }
 ) {
     private val mutable = MutableStateFlow(ConnectionState())
     val state = mutable.asStateFlow()
@@ -108,7 +114,13 @@ open class ConnectionSession(
     fun permitted(): Boolean = permission()
 
     @Synchronized fun select(device: Device?) {
-        if (selected == device) return
+        if (selected?.id == device?.id && selected?.host == device?.host &&
+            selected?.port == device?.port &&
+            selected?.endpoints == device?.endpoints
+        ) {
+            selected = device
+            return
+        }
         stop()
         selected = device
         desired = false
@@ -127,6 +139,10 @@ open class ConnectionSession(
                         device?.id,
                         if (paired) ConnectionStatus.DISCONNECTED else ConnectionStatus.UNPAIRED
                     )
+                if (paired && device != null && permitted()) {
+                    desired = true
+                    start()
+                }
             }
         }
     }
@@ -158,7 +174,8 @@ open class ConnectionSession(
             mutable.value.copy(
                 status = ConnectionStatus.DISCONNECTED,
                 stale = true,
-                transport = null
+                transport = null,
+                activeEndpoint = null
             )
     }
 
@@ -171,7 +188,7 @@ open class ConnectionSession(
 
     @Synchronized fun unpair(device: Device) {
         if (selected?.id == device.id) disconnect()
-        scope.launch(worker) { credentials.erase(device.id) }
+        scope.launch(worker) { clearPairing(device) }
         if (selected?.id == device.id) mutable.value = ConnectionState(device.id)
     }
 
@@ -218,15 +235,47 @@ open class ConnectionSession(
                             stale = true
                         )
                     }
-                    transportFactory(device, credential).use { transport ->
+                    val candidates = EndpointPolicy.candidates(device, credential)
+                    var candidateIndex = 0
+                    var chosen: Device? = null
+                    var opened: DeviceTransport? = null
+                    var verifiedInfo: AgentInfo? = null
+                    while (candidateIndex < candidates.size) {
+                        val candidate = candidates[candidateIndex++]
+                        val candidateTransport = transportFactory(candidate, credential)
+                        try {
+                            val info = candidateTransport.info()
+                            if (info.id !=
+                                credential.agentId
+                            ) {
+                                throw RemoteFailure(FailureKind.IDENTITY)
+                            }
+                            chosen = candidate
+                            opened = candidateTransport
+                            verifiedInfo = info
+                            break
+                        } catch (e: Exception) {
+                            candidateTransport.close()
+                            if (e is CancellationException) throw e
+                            val failure = TrustedTransport.failure(e)
+                            if (failure.kind != FailureKind.UNREACHABLE ||
+                                candidateIndex == candidates.size
+                            ) {
+                                throw failure
+                            }
+                        }
+                    }
+                    val active = chosen ?: throw RemoteFailure(FailureKind.CREDENTIALS)
+                    (opened ?: throw RemoteFailure(FailureKind.UNREACHABLE)).use { transport ->
                         update(current) { it.copy(status = ConnectionStatus.AUTHENTICATING) }
-                        val info = transport.info()
-                        if (info.id != credential.agentId) throw RemoteFailure(FailureKind.IDENTITY)
+                        val info = requireNotNull(verifiedInfo)
+                        authenticated(active, credential, info)
                         update(current) {
                             it.copy(
                                 status = ConnectionStatus.CONNECTED,
                                 info = info,
-                                transport = "WSS"
+                                transport = "WSS",
+                                activeEndpoint = CredentialStore.endpoint(active)
                             )
                         }
                         val received = java.util.concurrent.atomic.AtomicLong(
@@ -311,7 +360,8 @@ open class ConnectionSession(
                         it.copy(
                             status = ConnectionPolicy.status(failure.kind),
                             stale = true,
-                            transport = null
+                            transport = null,
+                            activeEndpoint = null
                         )
                     }
                     if (ConnectionPolicy.terminal(failure.kind)) {
@@ -348,11 +398,36 @@ open class ConnectionSession(
         val provisional = Credentials(CredentialStore.endpoint(device), "", inspected.der, token)
         transportFactory(device, provisional).use { transport ->
             val info = transport.info()
-            credentials.save(
-                device,
-                Credentials(provisional.endpoint, info.id, inspected.der, token)
-            )
+            val saved = Credentials(provisional.endpoint, info.id, inspected.der, token)
+            val previous = runCatching { credentials.load(device) }.getOrNull()
+            try {
+                credentials.save(device, saved)
+                authenticated(device, saved, info)
+            } catch (e: Exception) {
+                if (previous !=
+                    null
+                ) {
+                    credentials.save(device, previous)
+                } else {
+                    credentials.erase(device.id)
+                }
+                throw e
+            }
             info
         }
+    }
+}
+
+/** Transport choice is independent of identity; only verified, encrypted allow-listed direct endpoints participate. */
+object EndpointPolicy {
+    fun candidates(device: Device, credential: Credentials): List<Device> {
+        val configured = device.endpoints.filter {
+            it.verified && it.transport == "direct"
+        }.sortedBy { it.priority }
+            .map { device.copy(host = it.host, port = it.port) }
+        val choices = (configured + device).distinctBy { CredentialStore.endpoint(it) }
+            .filter { CredentialStore.endpoint(it) in credential.allowedEndpoints }.take(8)
+        if (choices.isEmpty()) throw RemoteFailure(FailureKind.CREDENTIALS)
+        return choices
     }
 }

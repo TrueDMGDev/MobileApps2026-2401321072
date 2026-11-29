@@ -29,11 +29,28 @@ import (
 var ErrStore = errors.New("agent state is missing, unsafe or invalid; check ownership/permissions or initialize it locally")
 
 type Settings struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Listen    string `json:"listen"`
-	Interface string `json:"networkInterface,omitempty"`
+	ID         string   `json:"id"`
+	AlsoListen []string `json:"alsoListen,omitempty"`
+	Name       string   `json:"name"`
+	Listen     string   `json:"listen"`
+	Interface  string   `json:"networkInterface,omitempty"`
 }
+
+func (c Settings) Addresses() []string { return append([]string{c.Listen}, c.AlsoListen...) }
+func (c Settings) valid() bool {
+	if len(c.AlsoListen) > 3 {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, address := range c.Addresses() {
+		if (config.Config{Name: c.Name, ListenAddress: address}).Validate() != nil || seen[address] {
+			return false
+		}
+		seen[address] = true
+	}
+	return true
+}
+
 type Store struct{ Dir string }
 
 func Default() Store {
@@ -99,7 +116,12 @@ func (s Store) write(name string, b []byte) error {
 	if e = os.Rename(p, filepath.Join(s.Dir, name)); e != nil {
 		return ErrStore
 	}
-	return nil
+	dir, e := os.Open(s.Dir)
+	if e != nil {
+		return ErrStore
+	}
+	defer dir.Close()
+	return dir.Sync()
 }
 func (s Store) Load() (Settings, error) {
 	var c Settings
@@ -107,13 +129,13 @@ func (s Store) Load() (Settings, error) {
 	if e != nil {
 		return c, e
 	}
-	if json.Unmarshal(b, &c) != nil || len(c.ID) != 32 || (config.Config{Name: c.Name, ListenAddress: c.Listen}).Validate() != nil {
+	if json.Unmarshal(b, &c) != nil || len(c.ID) != 32 || !c.valid() {
 		return Settings{}, ErrStore
 	}
 	return c, nil
 }
 func (s Store) Initialize(c Settings) (string, error) {
-	if (config.Config{Name: c.Name, ListenAddress: c.Listen}).Validate() != nil {
+	if !c.valid() {
 		return "", ErrStore
 	}
 	if _, e := os.Lstat(s.Dir); e == nil {
@@ -130,33 +152,8 @@ func (s Store) Initialize(c Settings) (string, error) {
 		return "", ErrStore
 	}
 	c.ID = hex.EncodeToString(id)
-	host, _, _ := net.SplitHostPort(c.Listen)
-	ip := net.ParseIP(host)
-	key, e := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if e != nil {
-		return "", ErrStore
-	}
-	serial, e := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
-	if e != nil {
-		return "", ErrStore
-	}
-	cert := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: c.Name}, NotBefore: time.Now().Add(-5 * time.Minute), NotAfter: time.Now().AddDate(1, 0, 0), KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, IsCA: true, BasicConstraintsValid: true, DNSNames: []string{"localhost"}, IPAddresses: []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")}}
-	if ip != nil && !ip.IsLoopback() {
-		cert.IPAddresses = append(cert.IPAddresses, ip)
-	}
-	der, e := x509.CreateCertificate(rand.Reader, cert, cert, &key.PublicKey, key)
-	if e != nil {
-		return "", ErrStore
-	}
-	kb, e := x509.MarshalPKCS8PrivateKey(key)
-	if e != nil {
-		return "", ErrStore
-	}
-	cfg, _ := json.MarshalIndent(c, "", "  ")
-	for name, b := range map[string][]byte{"agent.json": cfg, "certificate.pem": pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), "key.pem": pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: kb})} {
-		if e = s.write(name, b); e != nil {
-			return "", e
-		}
+	if e := s.issueCertificate(c); e != nil {
+		return "", e
 	}
 	return s.Rotate()
 }
@@ -182,6 +179,9 @@ func (s Store) Revoke() error {
 	return s.write("token.sha256", []byte("revoked"))
 }
 func (s Store) Authorized(token string) bool {
+	if s.authorizedClient(token) {
+		return true
+	}
 	b, e := s.read("token.sha256")
 	if e != nil {
 		return false
@@ -216,4 +216,64 @@ func (s Store) TLSFiles() (string, string, error) {
 		}
 	}
 	return filepath.Join(s.Dir, "certificate.pem"), filepath.Join(s.Dir, "key.pem"), nil
+}
+
+// Reconfigure preserves the opaque installation identity and client hashes. It explicitly
+// replaces TLS trust; Android clients must re-pair. The running agent must be stopped first.
+func (s Store) Reconfigure(c Settings) error {
+	old, e := s.Load()
+	if e != nil {
+		return e
+	}
+	if !c.valid() {
+		return ErrStore
+	}
+	f, e := os.OpenFile(filepath.Join(s.Dir, "serve.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
+	if e != nil {
+		return ErrStore
+	}
+	defer f.Close()
+	if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		return errors.New("stop the agent before changing endpoints/certificate")
+	}
+	defer syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	c.ID = old.ID
+	return s.issueCertificate(c)
+}
+func (s Store) issueCertificate(c Settings) error {
+	host, _, _ := net.SplitHostPort(c.Listen)
+	ip := net.ParseIP(host)
+	key, e := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if e != nil {
+		return ErrStore
+	}
+	serial, e := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
+	if e != nil {
+		return ErrStore
+	}
+	cert := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: c.Name}, NotBefore: time.Now().Add(-5 * time.Minute), NotAfter: time.Now().AddDate(1, 0, 0), KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, IsCA: true, BasicConstraintsValid: true, DNSNames: []string{"localhost"}, IPAddresses: []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")}}
+	if ip != nil && !ip.IsLoopback() {
+		cert.IPAddresses = append(cert.IPAddresses, ip)
+	}
+	for _, address := range c.AlsoListen {
+		h, _, _ := net.SplitHostPort(address)
+		if extra := net.ParseIP(h); extra != nil {
+			cert.IPAddresses = append(cert.IPAddresses, extra)
+		}
+	}
+	der, e := x509.CreateCertificate(rand.Reader, cert, cert, &key.PublicKey, key)
+	if e != nil {
+		return ErrStore
+	}
+	kb, e := x509.MarshalPKCS8PrivateKey(key)
+	if e != nil {
+		return ErrStore
+	}
+	cfg, _ := json.MarshalIndent(c, "", "  ")
+	for name, b := range map[string][]byte{"agent.json": cfg, "certificate.pem": pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), "key.pem": pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: kb})} {
+		if e = s.write(name, b); e != nil {
+			return e
+		}
+	}
+	return nil
 }

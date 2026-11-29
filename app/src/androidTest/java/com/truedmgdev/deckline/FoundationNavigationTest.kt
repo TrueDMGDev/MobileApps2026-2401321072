@@ -1,9 +1,11 @@
 package com.truedmgdev.deckline
 
+import android.content.Context
 import android.content.res.Configuration
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.Espresso.pressBack
 import androidx.test.espresso.action.ViewActions.click
@@ -34,7 +36,7 @@ class FoundationNavigationTest {
             assertScreen(scenario, R.string.devices, R.string.offline_status)
             onView(withId(R.id.settings)).perform(click())
             assertScreen(scenario, R.string.settings, R.string.appearance_settings)
-            onView(withId(R.id.app_version)).check(matches(withText("Version 0.3.0 (3)")))
+            onView(withId(R.id.app_version)).check(matches(withText("Version 0.4.0 (4)")))
             scenario.recreate()
             assertScreen(scenario, R.string.settings, R.string.appearance_settings)
             pressBack()
@@ -139,18 +141,30 @@ class FoundationNavigationTest {
         title: Int,
         description: Int
     ) {
-        var expected = description
-        if (description == R.string.offline_status) {
-            scenario.onActivity {
-                expected =
-                    ViewModelProvider(
-                        it
-                    )[ConnectionViewModel::class.java].repository.state.value.status.label()
+        onView(withId(R.id.screen_title)).check(matches(withText(title)))
+        awaitUi {
+            var expected = description
+            if (description == R.string.offline_status) {
+                scenario.onActivity {
+                    expected = ViewModelProvider(it)[ConnectionViewModel::class.java]
+                        .repository.state.value.status.label()
+                }
+                // Live headers append transport/endpoint; read the current status on each retry.
+                onView(withId(R.id.screen_description)).check(
+                    matches(
+                        withText(
+                            org.hamcrest.Matchers.startsWith(
+                                ApplicationProvider.getApplicationContext<Context>().getString(
+                                    expected
+                                )
+                            )
+                        )
+                    )
+                )
+            } else {
+                onView(withId(R.id.screen_description)).check(matches(withText(expected)))
             }
         }
-
-        onView(withId(R.id.screen_title)).check(matches(withText(title)))
-        awaitUi { onView(withId(R.id.screen_description)).check(matches(withText(expected))) }
         onView(withId(R.id.screen_title)).check(matches(isDisplayed()))
     }
 }

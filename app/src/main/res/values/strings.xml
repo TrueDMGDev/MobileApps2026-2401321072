@@ -53,7 +53,7 @@
     <string name="cancel">Cancel</string>
     <string name="editor_title">Configure %1$s</string>
     <string name="delete_title">Delete %1$s?</string>
-    <string name="delete_device_warning">This deletes the device and all its dashboards and widgets. This cannot be undone.</string>
+    <string name="delete_device_warning">This deletes the local device, credentials, dashboards and widgets. This cannot be undone. It does not revoke agent-side credentials.</string>
     <string name="delete_dashboard_warning">This deletes the dashboard and all its widgets. This cannot be undone.</string>
     <string name="delete_widget_warning">This removes the widget from both Dashboard and Deck.</string>
     <string name="appearance_settings">Appearance and local preferences</string>
@@ -83,7 +83,7 @@
     <string name="connection_connected">Connected</string>
     <string name="connection_reconnecting">Reconnecting…</string>
     <string name="connection_permission">Local network permission denied. Use Connection to grant access in app settings; offline editing remains available.</string>
-    <string name="connection_authentication">Authentication failed. Check or rotate the token, then pair again.</string>
+    <string name="connection_authentication">Authentication rejected or credential revoked. Re-pair this device; manage client credentials locally with decklined clients.</string>
     <string name="connection_certificate">Certificate identity mismatch or invalid certificate. Check the host, IP SAN, expiry and local fingerprint before re-pairing.</string>
     <string name="connection_api">Unsupported API version. Deckline requires API v1.</string>
     <string name="connection_unreachable">Unreachable. Check the agent address, port and LAN connectivity.</string>
@@ -115,6 +115,50 @@ GPUs: %4$s
 Network: %5$s</string>
     <string name="device_information">Device information</string>
     <string name="range_reference">%1$s · scale 0–%2$s</string>
-<string name="unpair_confirmation">Remove the saved certificate trust and encrypted credentials for this device?</string>
+<string name="unpair_confirmation">Remove local certificate trust and encrypted credentials? Dashboards and widgets are preserved. This does not revoke access on the agent. Use decklined clients revoke CLIENT_ID locally; legacy shared access uses revoke-token.</string>
 <string name="more">More</string>
+    <string name="scan_qr">Scan QR code</string>
+    <string name="configure_manually">Configure manually</string>
+    <string name="camera_reason">Deckline scans pairing codes on this phone. Camera frames stay on your phone and are never saved. You can also configure a device manually.</string>
+    <string name="camera_allow">Allow camera</string>
+    <string name="camera_denied">Camera permission denied. Allow it to scan, or configure manually.</string>
+    <string name="camera_failed">Camera unavailable. Close other camera use, retry, or configure manually.</string>
+    <string name="scan_instruction">Point the camera at the private QR shown by decklined pair.</string>
+    <string name="scan_again">Scan again</string>
+    <string name="enrollment_confirm">Confirm enrollment</string>
+    <string name="enrollment_review">%1$s
+Agent ID: %2$s
+Direct endpoint: %3$s
+Expires: %4$s
+
+Only confirm a QR obtained from your own computer. Anyone with an active QR can redeem it.</string>
+    <string name="enrollment_duplicate">Use local profile %1$s for this agent ID? Replace its credential and certificate trust only if this QR comes from the intended computer? Dashboards and widgets are retained. The previous credential remains valid on the agent until revoked locally.</string>
+    <string name="enrollment_replace">Keep profile and re-pair</string>
+    <string name="enrollment_busy">Verifying TLS and enrolling…</string>
+    <string name="enrollment_invalid">Invalid Deckline pairing code. Generate a fresh code locally.</string>
+    <string name="enrollment_version">Unsupported pairing code version. Check both Deckline versions.</string>
+    <string name="enrollment_expired">Enrollment expired. Generate and scan a fresh code.</string>
+    <string name="enrollment_rejected">Enrollment rejected: expired, canceled, already redeemed or full client registry. Generate a fresh code; do not retry an old code after a lost response.</string>
+    <string name="enrollment_limited">The agent is temporarily limiting requests. Wait before generating a fresh pairing code.</string>
+    <string name="status_with_endpoint">%1$s · %2$s</string>
+    <string name="default_agent_port" translatable="false">8443</string>
+    <string name="enrollment_storage">Enrollment could not be completed safely. The agent may have issued client %1$s. Run decklined clients list and revoke that client locally, then scan a fresh QR. Your workspace is preserved.</string>
+    <string name="endpoints">Connection endpoints</string>
+    <string name="add_endpoint">Add and verify endpoint</string>
+    <string name="endpoint_reason">Enter a direct endpoint already covered by this agent certificate. Deckline verifies the certificate and agent identity before saving it. A new certificate requires explicit re-pairing.</string>
+    <string name="endpoint_label">Endpoint label</string>
+    <string name="endpoint_preferred">Prefer endpoint</string>
+    <string name="endpoint_remove">Remove endpoint</string>
+    <string name="endpoint_primary">Primary endpoint: edit the device to replace it and explicitly re-pair.</string>
+    <string name="endpoint_verified">%1$s · %2$s:%3$d · %4$s</string>
+    <string name="verified">Verified</string>
+    <string name="unverified">Unverified</string>
+    <string name="device_individual">Paired · individual client</string>
+    <string name="device_legacy">Paired · legacy shared access</string>
+    <string name="device_not_monitored">Not currently monitored</string>
+    <string name="device_pairing_unknown">Pairing not checked</string>
+    <string name="last_connected">Last connected: %1$s</string>
+    <string name="open_workspace">Open workspace</string>
+    <string name="re_pair_reason">Explicit re-pairing may replace the remote identity and credential for this local profile. Dashboards and widgets are preserved. Verify the new identity before proceeding. Old agent credentials are not revoked automatically.</string>
+<string name="duplicate_device">This verified agent already has a local profile. Scan its QR again and explicitly choose to keep and re-pair that profile. No workspace was merged.</string>
 </resources>

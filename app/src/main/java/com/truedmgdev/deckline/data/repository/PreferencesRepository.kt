@@ -40,8 +40,20 @@ class DataStorePreferencesRepository @Inject constructor(
     }
     override suspend fun select(deviceId: String?, dashboardId: String?) {
         store.edit {
+            val previousDevice = it[deviceKey]
+            val previousDashboard = it[dashboardKey]
+            if (previousDevice != null && previousDashboard != null) {
+                it[stringPreferencesKey("dashboard.$previousDevice")] = previousDashboard
+            }
             if (deviceId == null) it.remove(deviceKey) else it[deviceKey] = deviceId
-            if (dashboardId == null) it.remove(dashboardKey) else it[dashboardKey] = dashboardId
+            val restored =
+                dashboardId ?: deviceId?.let { id -> it[stringPreferencesKey("dashboard.$id")] }
+            if (restored == null) {
+                it.remove(dashboardKey)
+            } else {
+                it[dashboardKey] = restored
+                if (deviceId != null) it[stringPreferencesKey("dashboard.$deviceId")] = restored
+            }
         }
     }
     companion object {

@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.SystemClock
 import android.view.View
+import android.view.WindowManager
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.widget.NestedScrollView
@@ -180,7 +181,35 @@ fun captureDeckline(scenario: ActivityScenario<MainActivity>, name: String) {
     }
     record(requireNotNull(root))
     File(directory, "$name-hierarchy.json").writeText(hierarchy.toString(2))
-    val screenshot = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
+    // Copy this application's rendered window only. A foreground-package check alone
+    // cannot exclude a transient notification drawn by a separate system window.
+    lateinit var screenshot: Bitmap
+    val copied = java.util.concurrent.CountDownLatch(1)
+    var copyResult = android.view.PixelCopy.SUCCESS
+    scenario.onActivity { activity ->
+        val decor = activity.window.decorView
+        check(
+            activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE ==
+                0
+        )
+        screenshot = Bitmap.createBitmap(decor.width, decor.height, Bitmap.Config.ARGB_8888)
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            android.view.PixelCopy.request(
+                activity.window,
+                screenshot,
+                { result ->
+                    copyResult = result
+                    copied.countDown()
+                },
+                android.os.Handler(android.os.Looper.getMainLooper())
+            )
+        } else {
+            decor.draw(android.graphics.Canvas(screenshot))
+            copied.countDown()
+        }
+    }
+    check(copied.await(5, java.util.concurrent.TimeUnit.SECONDS))
+    check(copyResult == android.view.PixelCopy.SUCCESS)
     File(directory, "$name.png").outputStream().use {
         check(
             screenshot.compress(

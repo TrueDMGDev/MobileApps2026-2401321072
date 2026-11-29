@@ -54,6 +54,31 @@ class PreferencesTest {
         }
     }
 
+    @Test fun eachDeviceRestoresItsOwnLastDashboard() = runBlocking {
+        val directory = Files.createTempDirectory("deckline-device-prefs").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val repository =
+                DataStorePreferencesRepository(
+                    PreferenceDataStoreFactory.create(scope = scope) {
+                        directory.resolve("prefs.preferences_pb")
+                    }
+                )
+            repository.select("A", "gaming")
+            repository.select("B", "services")
+            repository.select("A", null)
+            assertEquals("gaming", repository.preferences.first().dashboardId)
+            repository.select("A", "desktop")
+            repository.select("B", null)
+            assertEquals("services", repository.preferences.first().dashboardId)
+            repository.select("A", null)
+            assertEquals("desktop", repository.preferences.first().dashboardId)
+        } finally {
+            scope.coroutineContext[Job]!!.cancelAndJoin()
+            directory.deleteRecursively()
+        }
+    }
+
     @Test fun unknownThemeFallsBackToSystem() {
         assertEquals(ThemeChoice.SYSTEM, DataStorePreferencesRepository.themeChoice(null))
         assertEquals(ThemeChoice.SYSTEM, DataStorePreferencesRepository.themeChoice("future"))

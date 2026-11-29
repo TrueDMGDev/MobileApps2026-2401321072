@@ -2,7 +2,28 @@ package com.truedmgdev.deckline.domain.model
 
 import java.io.Serializable
 
-data class Device(val id: String, val name: String, val host: String, val port: Int)
+data class Endpoint(
+    val id: String,
+    val host: String,
+    val port: Int,
+    val label: String,
+    val priority: Int = 0,
+    val transport: String = "direct",
+    val verified: Boolean = false
+)
+data class Device(
+    val id: String,
+    val name: String,
+    val host: String,
+    val port: Int,
+    val agentId: String? = null,
+    val fingerprint: String? = null,
+    val agentName: String? = null,
+    val hardware: String? = null,
+    val credentialKind: String? = null,
+    val lastConnected: Long? = null,
+    val endpoints: List<Endpoint> = emptyList()
+)
 data class Dashboard(val id: String, val deviceId: String, val name: String, val sortOrder: Int)
 data class Widget(
     val id: String,
