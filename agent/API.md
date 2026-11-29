@@ -110,7 +110,8 @@ future expiry, malformed/bounded fields and non-direct endpoints. It validates
 HTTPS address syntax without DNS during parsing. No userinfo, query, fragments,
 non-root paths, wildcard or multicast addresses. Name/endpoint labels and endpoint
 count are bounded. The agent currently advertises the one endpoint explicitly
-selected by `pair --endpoint`, which must be among its configured listeners.
+selected automatically from the configured primary listener by `pair`. An optional
+`pair --endpoint https://IP:PORT` override must match a configured listener exactly.
 Additional trusted endpoints are verified separately in Android.
 
 Only a QR obtained from the user's own terminal is an authorized trust bootstrap:

@@ -73,7 +73,7 @@ requires updating the locally restricted relay destination as well.
 Generate a fresh QR in a private interactive terminal while `serve` runs:
 
 ```sh
-decklined pair --state-dir /absolute/agent/state --endpoint https://127.0.0.1:8443
+decklined pair --state-dir /absolute/agent/state
 ```
 
 With relay configured this emits compact QR v2 (`DLP2:` + base64url zlib JSON). Both encoded

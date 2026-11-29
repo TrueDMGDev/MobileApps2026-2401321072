@@ -23,10 +23,14 @@ from a phone. Review the summary before typing `yes`. No wildcard bind is allowe
 Use another private terminal while `serve` runs:
 
 ```sh
-/tmp/decklined pair --endpoint https://192.168.1.10:8765
+/tmp/decklined pair
 ```
 
-Replace the example with the exact configured listener. Keep the entire terminal QR
+`pair` selects the configured primary listener automatically, including IPv6. Use
+`--endpoint https://IP:PORT` only to choose a different already-provisioned listener.
+`--state-dir` and `--direct-only` remain available. If all four enrollment slots
+are occupied, cancel a live pair command or wait up to 120 seconds. No unprovisioned
+address is selected. Keep the entire terminal QR
 visible. Android: Devices → Add device → Scan QR code → review identity → enroll.
 Handle camera/LAN permission prompts yourself. A QR is single-use, expires in 120s,
 and Ctrl+C cancels it. Never record the QR or pairing windows.

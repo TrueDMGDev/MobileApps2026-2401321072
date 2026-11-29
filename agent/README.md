@@ -65,8 +65,13 @@ Start the explicitly configured agent, then in your own **private interactive
 terminal**, run (adapt the address and state directory to your provisioned state):
 
 ```sh
-./bin/decklined pair --endpoint https://192.168.1.10:8765
+./bin/decklined pair
 ```
+
+With no endpoint argument, the configured primary listener is selected automatically.
+`--endpoint https://IP:PORT` remains an optional override for another configured listener.
+IPv6 and additional listeners retain certificate/SAN validation. The updated CLI also
+resolves the default before contacting an older running 0.5.1 agent.
 
 The protected local Unix socket verifies that the agent is running with that state.
 The terminal displays a QR for 120 seconds and refuses redirected output. Maximize

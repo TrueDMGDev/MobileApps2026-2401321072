@@ -82,7 +82,16 @@ func StartWithStatus(ctx context.Context, s provision.Store, status func() strin
 			}
 			if e != nil {
 				s.CancelPairing(p.SessionID)
+				code := "pairing_unavailable"
+				if errors.Is(e, provision.ErrPairingEndpoint) {
+					code = "invalid_endpoint"
+				}
+				if errors.Is(e, provision.ErrPairingLimit) {
+					code = "pairing_limit"
+				}
+				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(400)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": code})
 				return
 			}
 			w.Header().Set("Cache-Control", "no-store")
@@ -118,6 +127,19 @@ func Request(ctx context.Context, s provision.Store, route string, q any, out an
 	}
 	defer response.Body.Close()
 	if response.StatusCode != 200 {
+		var failure struct {
+			Error string `json:"error"`
+		}
+		if json.NewDecoder(io.LimitReader(response.Body, 256)).Decode(&failure) == nil {
+			switch failure.Error {
+			case "invalid_endpoint":
+				return provision.ErrPairingEndpoint
+			case "pairing_limit":
+				return provision.ErrPairingLimit
+			case "pairing_unavailable":
+				return errors.New("pairing unavailable; validate private state and relay configuration using decklined config validate --state-dir DIR")
+			}
+		}
 		return errors.New("local operation rejected; verify provisioned endpoint or cancel/wait for active sessions")
 	}
 	if out != nil {

@@ -111,7 +111,7 @@ func command(name string, args []string, stdout, stderr io.Writer) int {
 	}
 	if name == "pair" {
 		f.BoolVar(&directOnly, "direct-only", false, "emit the original direct-only QR")
-		f.StringVar(&endpoint, "endpoint", "", "explicit https://IP:port matching the configured listener")
+		f.StringVar(&endpoint, "endpoint", "", "optional https://IP:port override; defaults to the configured primary listener")
 	}
 	if name == "init" || name == "configure" {
 		f.StringVar(&cfg.Name, "name", cfg.Name, "agent display name")
@@ -340,6 +340,16 @@ func pair(store provision.Store, endpoint string, directOnly bool, stdout, stder
 	if e != nil || st.Mode()&os.ModeCharDevice == 0 {
 		fmt.Fprintln(stderr, "pair requires an interactive private terminal")
 		return 2
+	}
+	// Resolve on the CLI as well as in the server so an updated CLI can pair
+	// through an already-running 0.5.1 local-control server without restarting it.
+	if endpoint == "" {
+		settings, err := store.Load()
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		endpoint = "https://" + settings.Listen + "/"
 	}
 	var p provision.Pairing
 	if e = localcontrol.Request(context.Background(), store, "/pair", map[string]any{"endpoint": endpoint, "directOnly": directOnly}, &p); e != nil {

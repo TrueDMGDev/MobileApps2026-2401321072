@@ -132,5 +132,64 @@ func TestControlledCLIInvitationAcceptance(t *testing.T) {
 			t.Fatal("graceful agent stop", e)
 		}
 	}
+	deadline := time.Now().Add(5 * time.Second)
+	for r.broker.Stats().Agents != 0 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if r.broker.Stats().Agents != 0 {
+		t.Fatal("stopped agents retained outbound control")
+	}
+	state := filepath.Join(dir, "agent-a")
+	store := provision.Store{Dir: state}
+	beforeSettings, _ := store.Load()
+	beforeFingerprint, _ := store.Fingerprint()
+	beforeRelay, _ := store.Relay()
+	boot := func() *exec.Cmd {
+		c := exec.Command(agentBinary, "serve", "--state-dir", state)
+		c.Env = append(os.Environ(), "SSL_CERT_FILE="+ca)
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		processes = append(processes, c)
+		return c
+	}
+	command(agentBinary, "", "relay", "disconnect", "--state-dir", state)
+	disabled := boot()
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if status, _ := liveRelayStatus(store); status == "disabled" {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if status, _ := liveRelayStatus(store); status != "disabled" || r.broker.Stats().Agents != 0 {
+		t.Fatal("disabled configuration opened outbound control")
+	}
+	command(agentBinary, "", "doctor", "--state-dir", state)
+	disabled.Process.Signal(syscall.SIGTERM)
+	if err := disabled.Wait(); err != nil {
+		t.Fatal("disabled agent shutdown", err)
+	}
+	command(agentBinary, "", "relay", "reconnect", "--state-dir", state)
+	reenabled := boot()
+	deadline = time.Now().Add(5 * time.Second)
+	for r.broker.Stats().Agents != 1 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if r.broker.Stats().Agents != 1 {
+		t.Fatal("re-enabled registration did not recover outbound control")
+	}
+	command(agentBinary, "", "doctor", "--state-dir", state)
+	reenabled.Process.Signal(syscall.SIGTERM)
+	if err := reenabled.Wait(); err != nil {
+		t.Fatal("re-enabled agent shutdown", err)
+	}
+	afterSettings, _ := store.Load()
+	afterFingerprint, _ := store.Fingerprint()
+	afterRelay, _ := store.Relay()
+	if beforeSettings.ID != afterSettings.ID || beforeFingerprint != afterFingerprint || beforeRelay.Registration != afterRelay.Registration || afterRelay.Disabled {
+		t.Fatal("disable/re-enable changed identity or registration")
+	}
+	t.Log("Disabled startup retained local HTTPS without outbound control; re-enable recovered the same registration and trust")
 	t.Log("Two agents registered with the same relay; all listeners stopped; no SSH, SCP, JSON editing or registration-bundle transfer")
 }
