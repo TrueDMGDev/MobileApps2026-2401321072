@@ -28,6 +28,24 @@ interface WorkspaceDao {
     @Query("SELECT * FROM widgets WHERE dashboardId = :id ORDER BY sortOrder, id")
     suspend fun widgets(id: String): List<WidgetEntity>
 
+    @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE)
+    suspend fun saveEndpoint(item: EndpointEntity)
+
+    @Query("SELECT * FROM endpoints WHERE deviceId = :id ORDER BY priority, id")
+    suspend fun endpoints(id: String): List<EndpointEntity>
+
+    @Query("DELETE FROM endpoints WHERE deviceId = :id")
+    suspend fun clearEndpoints(id: String)
+
+    @Query("DELETE FROM endpoints WHERE id = :id")
+    suspend fun deleteEndpoint(id: String)
+
+    @Query("SELECT * FROM devices WHERE agentId = :agentId AND fingerprint = :fingerprint")
+    suspend fun matchingAgents(agentId: String, fingerprint: String): List<DeviceEntity>
+
+    @Query("SELECT * FROM devices")
+    suspend fun devices(): List<DeviceEntity>
+
     @Insert suspend fun insertDevice(item: DeviceEntity)
 
     @Insert suspend fun insertDashboard(item: DashboardEntity)

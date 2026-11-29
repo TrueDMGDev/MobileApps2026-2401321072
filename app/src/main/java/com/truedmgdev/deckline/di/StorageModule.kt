@@ -35,7 +35,10 @@ abstract class StorageModule {
             }
 
         @Provides @Singleton
-        fun database(@ApplicationContext context: Context): DecklineDatabase =
-            Room.databaseBuilder(context, DecklineDatabase::class.java, "deckline.db").build()
+        fun database(@ApplicationContext context: Context): DecklineDatabase = Room.databaseBuilder(
+            context,
+            DecklineDatabase::class.java,
+            "deckline.db"
+        ).addMigrations(DecklineDatabase.MIGRATION_1_2).build()
     }
 }

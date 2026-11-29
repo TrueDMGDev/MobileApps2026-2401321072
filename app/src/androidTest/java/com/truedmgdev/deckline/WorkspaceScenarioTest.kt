@@ -55,6 +55,7 @@ class WorkspaceScenarioTest {
                 prepareDecklineWindow(scenario)
                 onView(withId(R.id.devices)).perform(reveal(), click())
                 onView(withId(R.id.add_device)).perform(reveal(), click())
+                onView(withText(R.string.configure_manually)).perform(click())
                 input(R.id.input_title, device)
                 input(R.id.input_host, "localhost")
                 input(R.id.input_port, "8765")

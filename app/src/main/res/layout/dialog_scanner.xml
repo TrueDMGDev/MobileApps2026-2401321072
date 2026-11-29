@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="16dp">
+    <androidx.camera.view.PreviewView android:id="@+id/preview" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:minHeight="120dp" android:importantForAccessibility="no" />
+    <ScrollView android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:fillViewport="true">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+            <TextView android:id="@+id/status" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/camera_reason" android:accessibilityLiveRegion="polite" android:textAppearance="?attr/textAppearanceBodyLarge" />
+            <com.google.android.material.button.MaterialButton android:id="@+id/allow_camera" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/camera_allow" />
+            <com.google.android.material.button.MaterialButton android:id="@+id/confirm" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/enrollment_confirm" android:visibility="gone" />
+            <com.google.android.material.button.MaterialButton android:id="@+id/scan_again" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/scan_again" android:visibility="gone" />
+            <com.google.android.material.button.MaterialButton android:id="@+id/manual" style="@style/Deckline.Button" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/configure_manually" />
+            <com.google.android.material.button.MaterialButton android:id="@+id/cancel_scan" style="@style/Deckline.Button" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/cancel" />
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>

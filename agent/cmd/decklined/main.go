@@ -3,12 +3,16 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/TrueDMGDev/MobileApps2026-2401321072/agent/internal/localcontrol"
+	qr "github.com/piglig/go-qr/v2"
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -18,13 +22,15 @@ import (
 	"github.com/TrueDMGDev/MobileApps2026-2401321072/agent/internal/telemetry"
 )
 
-const version = "0.3.0"
+const version = "0.4.0"
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		switch args[0] {
-		case "init", "serve", "fingerprint", "rotate-token", "revoke-token":
+		case "clients":
+			return clients(args[1:], stdout, stderr)
+		case "configure", "pair", "init", "serve", "fingerprint", "rotate-token", "revoke-token":
 			return command(args[0], args[1:], stdout, stderr)
 		}
 	}
@@ -36,7 +42,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	f.StringVar(&cfg.Name, "name", cfg.Name, "agent display name")
 	f.StringVar(&cfg.ListenAddress, "listen", cfg.ListenAddress, "specific numeric IP:port; never wildcard")
 	f.Usage = func() {
-		fmt.Fprintln(f.Output(), "Usage: decklined [--help | --version | --check-config [--name NAME] [--listen IP:PORT]]\nCommands: init, serve, fingerprint, rotate-token, revoke-token\nRead-only telemetry over authenticated HTTPS/WSS; no actions or media controls.")
+		fmt.Fprintln(f.Output(), "Usage: decklined [--help | --version | --check-config [--name NAME] [--listen IP:PORT]]\nCommands: init, configure, serve, pair, clients list, clients revoke CLIENT_ID, fingerprint, rotate-token, revoke-token\nRead-only telemetry over authenticated HTTPS/WSS; no actions or media controls.")
 		f.PrintDefaults()
 	}
 	if len(args) == 0 {
@@ -84,13 +90,19 @@ func command(name string, args []string, stdout, stderr io.Writer) int {
 	cfg := config.Default()
 	dir := store.Dir
 	iface := ""
+	var additional []string
+	endpoint := ""
 	f := flag.NewFlagSet(name, flag.ContinueOnError)
 	f.SetOutput(stderr)
 	f.StringVar(&dir, "state-dir", dir, "private agent state directory")
-	if name == "init" {
+	if name == "pair" {
+		f.StringVar(&endpoint, "endpoint", "", "explicit https://IP:port matching the configured listener")
+	}
+	if name == "init" || name == "configure" {
 		f.StringVar(&cfg.Name, "name", cfg.Name, "agent display name")
 		f.StringVar(&cfg.ListenAddress, "listen", cfg.ListenAddress, "explicit numeric IP:port (default loopback)")
 		f.StringVar(&iface, "interface", "", "optional single interface for network rates")
+		f.Func("also-listen", "additional explicit concrete IP:port (repeatable, at most three)", func(v string) error { additional = append(additional, v); return nil })
 	}
 	if e := f.Parse(args); e != nil {
 		if errors.Is(e, flag.ErrHelp) {
@@ -105,11 +117,19 @@ func command(name string, args []string, stdout, stderr io.Writer) int {
 	store.Dir = dir
 	fail := func(e error) int { fmt.Fprintln(stderr, e); return 2 }
 	switch name {
+	case "configure":
+		if e := store.Reconfigure(provision.Settings{Name: cfg.Name, Listen: cfg.ListenAddress, Interface: iface, AlsoListen: additional}); e != nil {
+			return fail(e)
+		}
+		fmt.Fprintln(stdout, "Endpoint and certificate replaced; agent identity and client hashes retained. Restart serve, then explicitly re-pair Android trust.")
+		return 0
+	case "pair":
+		return pair(store, endpoint, stdout, stderr)
 	case "init":
 		if e := cfg.Validate(); e != nil {
 			return fail(e)
 		}
-		token, e := store.Initialize(provision.Settings{Name: cfg.Name, Listen: cfg.ListenAddress, Interface: iface})
+		token, e := store.Initialize(provision.Settings{Name: cfg.Name, Listen: cfg.ListenAddress, Interface: iface, AlsoListen: additional})
 		if e != nil {
 			return fail(e)
 		}
@@ -118,7 +138,7 @@ func command(name string, args []string, stdout, stderr io.Writer) int {
 			return fail(e)
 		}
 		fmt.Fprintln(stdout, "Certificate SHA-256:", finger)
-		fmt.Fprintln(stdout, "Pairing token (shown only by explicit provisioning; do not record or share logs):")
+		fmt.Fprintln(stdout, "Legacy shared token (manual compatibility only; do not record or share logs):")
 		fmt.Fprintln(stdout, token)
 		return 0
 	case "fingerprint":
@@ -133,14 +153,14 @@ func command(name string, args []string, stdout, stderr io.Writer) int {
 		if e != nil {
 			return fail(e)
 		}
-		fmt.Fprintln(stdout, "Previous credential revoked. New pairing token:")
+		fmt.Fprintln(stdout, "Previous legacy shared credential revoked. New legacy token:")
 		fmt.Fprintln(stdout, token)
 		return 0
 	case "revoke-token":
 		if e := store.Revoke(); e != nil {
 			return fail(e)
 		}
-		fmt.Fprintln(stdout, "Credential revoked. Rotate locally before pairing again.")
+		fmt.Fprintln(stdout, "Legacy shared credential revoked. Independent clients remain valid; rotate locally only if legacy access is needed.")
 		return 0
 	case "serve":
 		settings, e := store.Load()
@@ -159,14 +179,125 @@ func command(name string, args []string, stdout, stderr io.Writer) int {
 		go hub.Collect(ctx, provider)
 		info := api.Info{ID: settings.ID, Name: settings.Name, Version: version, APIVersion: 1, OS: "linux", CPUModel: provider.CPUModel(), Capabilities: []string{"telemetry", "telemetry.stream"}, GPUs: sample.GPUs, NetworkInterface: sample.NetworkInterface}
 		server := api.New(ctx, store, hub, info)
+		stopControl, e := localcontrol.Start(ctx, store)
+		if e != nil {
+			return fail(e)
+		}
+		defer stopControl()
 		finger, _ := store.Fingerprint()
 		fmt.Fprintln(stdout, "decklined", version, "HTTPS/WSS", settings.Listen)
 		fmt.Fprintln(stdout, "Certificate SHA-256:", finger)
 		fmt.Fprintln(stdout, "Regular-user read-only telemetry. No credentials are logged.")
-		if e = server.Serve(ctx, settings.Listen, cert, key); e != nil {
+		groupCtx, stopAll := context.WithCancel(ctx)
+		defer stopAll()
+		server.Context = groupCtx
+		results := make(chan error, len(settings.Addresses()))
+		for _, address := range settings.Addresses() {
+			go func() { results <- server.Serve(groupCtx, address, cert, key) }()
+		}
+		e = <-results
+		stopAll()
+		for range len(settings.Addresses()) - 1 {
+			next := <-results
+			if e == nil {
+				e = next
+			}
+		}
+		if e != nil {
 			return fail(e)
 		}
 		return 0
 	}
 	return 2
+}
+
+func clients(args []string, stdout, stderr io.Writer) int {
+	if len(args) < 1 {
+		fmt.Fprintln(stderr, "Usage: clients list [--state-dir DIR] | clients revoke CLIENT_ID [--state-dir DIR]")
+		return 2
+	}
+	op := args[0]
+	args = args[1:]
+	id := ""
+	if op == "revoke" {
+		if len(args) == 0 {
+			return 2
+		}
+		id = args[0]
+		args = args[1:]
+	}
+	store := provision.Default()
+	f := flag.NewFlagSet("clients", flag.ContinueOnError)
+	f.SetOutput(stderr)
+	f.StringVar(&store.Dir, "state-dir", store.Dir, "private agent state directory")
+	if f.Parse(args) != nil || f.NArg() != 0 {
+		return 2
+	}
+	if _, e := store.Load(); e != nil {
+		fmt.Fprintln(stderr, e)
+		return 2
+	}
+	switch op {
+	case "list":
+		items, e := store.Clients()
+		if e != nil {
+			fmt.Fprintln(stderr, e)
+			return 2
+		}
+		fmt.Fprintln(stdout, "Independent clients (legacy shared access is managed separately with revoke-token):")
+		for _, c := range items {
+			fmt.Fprintf(stdout, "%s  %s  %s\n", c.ID, c.Name, time.UnixMilli(c.EnrolledAt).UTC().Format(time.RFC3339))
+		}
+		return 0
+	case "revoke":
+		if e := store.RevokeClient(id); e != nil {
+			fmt.Fprintln(stderr, e)
+			return 2
+		}
+		fmt.Fprintln(stdout, "Client revoked; its streams close within about one second.")
+		return 0
+	default:
+		fmt.Fprintln(stderr, "unknown clients operation")
+		return 2
+	}
+}
+func pair(store provision.Store, endpoint string, stdout, stderr io.Writer) int {
+	// A redirected QR could leak a live enrollment secret into a log or artifact.
+	terminal, ok := stdout.(*os.File)
+	if !ok {
+		fmt.Fprintln(stderr, "pair requires an interactive private terminal; QR output cannot be redirected")
+		return 2
+	}
+	st, e := terminal.Stat()
+	if e != nil || st.Mode()&os.ModeCharDevice == 0 {
+		fmt.Fprintln(stderr, "pair requires an interactive private terminal")
+		return 2
+	}
+	var p provision.Pairing
+	if e = localcontrol.Request(context.Background(), store, "/pair", map[string]string{"endpoint": endpoint}, &p); e != nil {
+		fmt.Fprintln(stderr, e)
+		return 2
+	}
+	defer localcontrol.Request(context.Background(), store, "/cancel", map[string]string{"sessionId": p.SessionID}, nil)
+	b, _ := json.Marshal(p)
+	code, e := qr.Encode(string(b))
+	if e != nil {
+		fmt.Fprintln(stderr, "QR generation failed; session canceled")
+		return 2
+	}
+	fmt.Fprintln(stdout, "Private single-use enrollment. Anyone with this QR can enroll. Do not record or share it.")
+	fmt.Fprintln(stdout, "Expires:", time.UnixMilli(p.ExpiresAt).UTC().Format(time.RFC3339), "— Ctrl+C cancels. Use a terminal at least", code.Size()+8, "columns wide.")
+	for _, line := range strings.Split(strings.TrimSuffix(code.String(), "\n"), "\n") {
+		fmt.Fprintln(stdout, "\x1b[30;47m"+line+"\x1b[0m")
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	timer := time.NewTimer(time.Until(time.UnixMilli(p.ExpiresAt)))
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+	case <-timer.C:
+	}
+	fmt.Fprint(stdout, "\x1b[2J\x1b[HEnrollment expired or canceled. Generate a new QR for another client.\n")
+	return 0
 }

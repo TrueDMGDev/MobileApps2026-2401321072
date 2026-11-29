@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"strings"
@@ -93,6 +94,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		errorJSON(w, 429, "authentication_limited")
 		return
 	}
+	if r.URL.Path == "/api/v1/enroll" {
+		s.enroll(w, r, ip)
+		return
+	}
 	auth := r.Header.Get("Authorization")
 	token := ""
 	if len(auth) < 512 && strings.HasPrefix(auth, "Bearer ") {
@@ -163,6 +168,8 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, token string) {
 	go func() { _, _, err := c.Read(ctx); readDone <- err }()
 	samples, unsubscribe := s.Hub.Subscribe()
 	defer unsubscribe()
+	revocation := time.NewTicker(time.Second)
+	defer revocation.Stop()
 	ping := time.NewTicker(15 * time.Second)
 	defer ping.Stop()
 	for {
@@ -187,6 +194,11 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, token string) {
 			e = c.Write(writeCtx, websocket.MessageText, b)
 			cancel()
 			if e != nil {
+				return
+			}
+		case <-revocation.C:
+			if !s.Store.Authorized(token) {
+				_ = c.Close(websocket.StatusPolicyViolation, "credential revoked")
 				return
 			}
 		case <-ping.C:
@@ -258,4 +270,78 @@ func (s *Server) Serve(ctx context.Context, address, cert, key string) error {
 	<-stopped
 	s.wg.Wait()
 	return nil
+}
+
+// Only this bounded POST can consume a locally created short-lived session.
+func (s *Server) enroll(w http.ResponseWriter, r *http.Request, ip string) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		errorJSON(w, 405, "method_not_allowed")
+		return
+	}
+	mediaType, params, mediaErr := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	validJSON := mediaErr == nil && mediaType == "application/json" && len(params) <= 1
+	for name, value := range params {
+		validJSON = validJSON && name == "charset" && strings.EqualFold(value, "utf-8")
+	}
+	if r.URL.RawQuery != "" || r.Header.Get("Origin") != "" || !validJSON {
+		errorJSON(w, 400, "invalid_enrollment")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 2048)
+	q, ok := decodeEnrollment(r.Body)
+	if !ok {
+		s.limited(ip, true)
+		errorJSON(w, 400, "invalid_enrollment")
+		return
+	}
+	issued, e := s.Store.Enroll(q, time.Now())
+	if e != nil {
+		s.limited(ip, true)
+		errorJSON(w, 409, "enrollment_rejected")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(issued)
+}
+
+func decodeEnrollment(body io.Reader) (provision.EnrollmentRequest, bool) {
+	d := json.NewDecoder(body)
+	var q provision.EnrollmentRequest
+	first, e := d.Token()
+	if e != nil || first != json.Delim('{') {
+		return q, false
+	}
+	values := map[string]string{}
+	for d.More() {
+		key, e := d.Token()
+		if e != nil {
+			return q, false
+		}
+		name, ok := key.(string)
+		if !ok {
+			return q, false
+		}
+		if _, exists := values[name]; exists {
+			return q, false
+		}
+		switch name {
+		case "agentId", "sessionId", "secret", "clientName":
+		default:
+			return q, false
+		}
+		var value string
+		if d.Decode(&value) != nil {
+			return q, false
+		}
+		values[name] = value
+	}
+	if end, e := d.Token(); e != nil || end != json.Delim('}') || len(values) != 4 {
+		return q, false
+	}
+	if d.Decode(new(any)) != io.EOF {
+		return q, false
+	}
+	return provision.EnrollmentRequest{AgentID: values["agentId"], SessionID: values["sessionId"], Secret: values["secret"], ClientName: values["clientName"]}, true
 }

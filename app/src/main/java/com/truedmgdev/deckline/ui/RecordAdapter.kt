@@ -3,6 +3,7 @@ package com.truedmgdev.deckline.ui
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.core.view.isVisible
+import androidx.core.widget.TextViewCompat
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
@@ -37,6 +38,14 @@ class RecordAdapter(
                 root.context.getString(R.string.connection_menu) + ": " + row.name
             connection.setOnClickListener { action(row, RecordAction.CONNECTION) }
             name.text = row.name
+            name.setCompoundDrawablesRelativeWithIntrinsicBounds(
+                if (connections) R.drawable.ic_devices else 0,
+                0,
+                0,
+                0
+            )
+            TextViewCompat.setCompoundDrawableTintList(name, name.textColors)
+            name.compoundDrawablePadding = (8 * root.resources.displayMetrics.density).toInt()
             detail.text = row.detail
             select.setText(if (row.selected) R.string.selected else R.string.select)
             select.isEnabled = !row.selected

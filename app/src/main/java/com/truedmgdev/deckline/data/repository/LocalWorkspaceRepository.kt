@@ -26,7 +26,25 @@ class LocalWorkspaceRepository @Inject constructor(
 ) : WorkspaceRepository {
     private val dao = database.workspaceDao()
     override val workspace = dao.observeWorkspace().map { rows ->
-        val devices = rows.map { it.device.let { d -> Device(d.id, d.name, d.host, d.port) } }
+        val devices = rows.map {
+            it.device.let { d ->
+                Device(
+                    d.id, d.name, d.host, d.port, d.agentId, d.fingerprint, d.agentName,
+                    d.hardware, d.credentialKind, d.lastConnected,
+                    it.endpoints.map { e ->
+                        com.truedmgdev.deckline.domain.model.Endpoint(
+                            e.id,
+                            e.host,
+                            e.port,
+                            e.label,
+                            e.priority,
+                            e.transport,
+                            e.verified
+                        )
+                    }
+                )
+            }
+        }
         val dashboardRows = rows.flatMap {
             it.dashboards
         }.sortedWith(compareBy({ it.dashboard.sortOrder }, { it.dashboard.id }))
@@ -66,7 +84,13 @@ class LocalWorkspaceRepository @Inject constructor(
             ) {
                 credentials?.erase(item.id)
             }
-            if (old == null) dao.insertDevice(item) else dao.updateDevice(item)
+            if (old == null) {
+                dao.insertDevice(item)
+            } else {
+                val same = old.host == item.host && old.port == item.port
+                if (!same) dao.clearEndpoints(item.id)
+                dao.updateDevice(if (same) old.copy(name = item.name, updatedAt = now) else item)
+            }
             item.id
         }
     override suspend fun saveDashboard(id: String?, deviceId: String, name: String): String =

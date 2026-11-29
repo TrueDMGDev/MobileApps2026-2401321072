@@ -332,6 +332,76 @@ class TelemetryTest {
         assertEquals(ConnectionStatus.CERTIFICATE_MISMATCH, session.state.value.status)
     }
 
+    @Test fun endpointFallbackUsesOnlyVerifiedAllowedEndpointsAndStopsOnSecurityErrors() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val secrets = Secrets()
+        val device = Device(
+            "one",
+            "One",
+            "localhost",
+            8443,
+            endpoints = listOf(
+                com.truedmgdev.deckline.domain.model.Endpoint(
+                    "first",
+                    "localhost",
+                    9443,
+                    "Preferred",
+                    0,
+                    verified = true
+                ),
+                com.truedmgdev.deckline.domain.model.Endpoint(
+                    "untrusted",
+                    "evil.example",
+                    9443,
+                    "Unverified",
+                    1
+                ),
+                com.truedmgdev.deckline.domain.model.Endpoint(
+                    "forged",
+                    "other.example",
+                    9443,
+                    "Room-only",
+                    2,
+                    verified = true
+                )
+            )
+        )
+        secrets.entries[device.id] =
+            Credentials(
+                "https://localhost:8443/",
+                "agent",
+                byteArrayOf(),
+                "fixture",
+                allowedEndpoints = listOf("https://localhost:8443/", "https://localhost:9443/")
+            )
+        for (failure in listOf(
+            FailureKind.UNREACHABLE,
+            FailureKind.AUTHENTICATION,
+            FailureKind.CERTIFICATE,
+            FailureKind.IDENTITY
+        )) {
+            val attempted = mutableListOf<Int>()
+            val session = ConnectionSession(secrets, { true }, { candidate, _ ->
+                attempted += candidate.port
+                Transport(if (candidate.port == 9443) failure else null)
+            }, backgroundScope, { 10000 }, { testScheduler.currentTime }, dispatcher)
+            session.foreground(true)
+            session.connect(device)
+            runCurrent()
+            if (failure == FailureKind.UNREACHABLE) {
+                assertEquals(listOf(9443, 8443), attempted)
+                assertEquals("https://localhost:8443/", session.state.value.activeEndpoint)
+            } else {
+                assertEquals(listOf(9443), attempted)
+                assertEquals(ConnectionPolicy.status(failure), session.state.value.status)
+                advanceTimeBy(60000)
+                runCurrent()
+                assertEquals(1, attempted.size)
+            }
+            session.disconnect()
+        }
+    }
+
     @Test fun infoParsesHardwareAndRejectsInvalidInventoryAndCapabilities() {
         val gpu = """{"id":"pci-1","name":"GPU","usagePercent":0,"temperatureC":45,""" +
             """"hotspotTemperatureC":55,"vramUsedBytes":50,"vramTotalBytes":100,"vramUsagePercent":50}"""
