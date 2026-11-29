@@ -133,7 +133,7 @@ its secret in a URL, command argument, report, screenshot, log or source file.
 - Endpoint: host/port/label/order/direct transport, separately verified.
 - Credential: per-client secret with a certificate pin and encrypted endpoint allow-list.
 
-New Android AES-GCM records are version 2. Their AAD includes the local UUID,
+Android AES-GCM version-2 records retain their original AAD with the local UUID,
 primary canonical endpoint and authenticated header containing remote ID and
 certificate digest. Tokens, client ID and authorized endpoint list are encrypted.
 Version 1 records retain the exact original UUID+endpoint AAD and remain usable;
@@ -149,7 +149,44 @@ in preferred order, at most eight per pass. TLS/identity/authentication failures
 stop fallback; only reachability failures permit another endpoint. Foreground
 retry uses the existing bounded backoff. Unselected devices are not polled.
 Transport choice is kept separate from workspace identity and credential storage.
-A future relay implementation must preserve an authenticated end-to-end session
-and keep credentials/commands opaque to the broker using reviewed standard
-protocols. No relay transport, custom cryptographic handshake or WAN support is
-implemented or approved here; M3.2 requires its own security review.
+Deckline 0.5.0 adds relay protocol 1 without changing inner application API v1.
+The broker carries opaque agent TLS; application headers/credentials and enrollment
+secrets remain inside it. See [relay protocol](../relay/PROTOCOL.md).
+
+## M3.2: relay transport and QR format 2
+
+The HTTPS/WSS API above is unchanged. The agent's optional outbound connector forwards only
+to its explicitly configured own API listener, after successful listener startup. Local operation
+continues during relay failure. No remote message supplies a forwarding destination.
+`decklined relay configure --registration-file PRIVATE_FILE --destination CONFIGURED_IP:PORT`
+requires the agent to be stopped; its stable identity, certificate and client registry are retained.
+`relay status` reports configuration, while `serve` reports connecting/registered/unavailable.
+Registration credentials never enter QR, Android, application REST or telemetry.
+
+With relay configured, local `pair` emits `DLP2:` followed by unpadded base64url of zlib UTF-8
+JSON. Encoded and inflated payloads are capped at 4096 bytes; dictionaries, trailing compressed
+bytes, duplicate/unknown fields and invalid types are rejected. Format 2 contains all format-1
+fields with `version: 2`, plus `tlsEndpoint` (one of the advertised HTTPS endpoints, with a SAN
+covered by the same certificate) and `relay: {url, route, admission}`. URL is an HTTPS origin,
+route is 22 base64url characters, admission 43. No permanent application token, private key,
+agent-registration credential or command appears. `--direct-only` emits the original format 1.
+Expiry and one-use redemption remain agent-side, 120 seconds. The local control request accepts
+optional `directOnly: true`; the private Unix socket remains inaccessible over the relay.
+
+Android reviews the relay origin/route alongside agent identity before networking. Enrollment
+uses the relay deterministically, validates inner certificate/SAN/fingerprint without HTTP, then
+sends the single-use secret inside the pinned TLS session. Authenticated info must match agent
+ID. An existing profile needs explicit replacement confirmation and the same agent ID; workspace
+UUID remains fixed. Fresh enrollment replaces that profile's independent operational credential;
+its old client remains valid until explicitly revoked by the user. Removing a relay endpoint
+removes its encrypted admission association but does not revoke other clients or registrations.
+
+Room schema 3 adds nonsecret relay endpoints and an Automatic/Direct/Relay preference, with
+explicit 1→2 and 2→3 migrations. New encrypted records are version 3: AAD is the UTF-8 prefix
+`v3|LOCAL_UUID|CANONICAL_PRIMARY|` followed by the authenticated ID/trust header. Relay URL,
+route, logical endpoint, local endpoint ID and admission are encrypted together. Both verified
+Room metadata and the exact encrypted allow-list must match before forwarding credentials.
+Version 1 and 2 records are read with their original AAD and are not silently rewritten.
+A failed read retains encrypted bytes for recovery while denying authentication; explicit Unpair,
+profile deletion or primary endpoint changes still erase only the corresponding local credential.
+No tokens or admissions enter Room/DataStore, logs, URLs or backups.

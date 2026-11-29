@@ -4,9 +4,12 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
+import com.truedmgdev.deckline.data.relay.RelayValidation
 import com.truedmgdev.deckline.data.remote.FailureKind
 import com.truedmgdev.deckline.data.remote.RemoteFailure
+import com.truedmgdev.deckline.data.remote.TrustedTransport
 import com.truedmgdev.deckline.domain.model.Device
+import com.truedmgdev.deckline.domain.model.RelayEndpoint
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.security.KeyStore
@@ -19,6 +22,8 @@ import javax.inject.Singleton
 import org.json.JSONObject
 
 /** Deliberately has no generated toString: neither token nor certificate should enter logs. */
+class RelayAccess(val endpoint: RelayEndpoint, val admission: String)
+
 class Credentials(
     val endpoint: String,
     val agentId: String,
@@ -26,7 +31,8 @@ class Credentials(
     val token: String,
     val clientId: String? = null,
     val allowedEndpoints: List<String> = listOf(endpoint),
-    val legacyRecord: Boolean = false
+    val legacyRecord: Boolean = false,
+    val relays: List<RelayAccess> = emptyList()
 )
 
 interface DeviceCredentials {
@@ -95,14 +101,14 @@ class CredentialStore internal constructor(context: Context, private val alias: 
             directory.mkdirs()
             val header = JSONObject().put("id", credential.agentId).put(
                 "trust",
-                com.truedmgdev.deckline.data.remote.TrustedTransport.fingerprint(
+                TrustedTransport.fingerprint(
                     credential.certificate
                 )
             )
                 .toString().toByteArray()
             require(header.size <= 1024)
             val cipher = encryptionCipher().apply {
-                updateAAD("${device.id}|${credential.endpoint}|".toByteArray() + header)
+                updateAAD("v3|${device.id}|${credential.endpoint}|".toByteArray() + header)
             }
             val json = JSONObject().put(
                 "endpoint",
@@ -117,6 +123,23 @@ class CredentialStore internal constructor(context: Context, private val alias: 
                 )
                 .put("token", credential.token).put("clientId", credential.clientId)
                 .put("allowedEndpoints", org.json.JSONArray(credential.allowedEndpoints))
+                .put(
+                    "relays",
+                    org.json.JSONArray().apply {
+                        credential.relays.forEach { r ->
+                            put(
+                                JSONObject().put(
+                                    "id",
+                                    r.endpoint.id
+                                ).put("url", r.endpoint.url).put("route", r.endpoint.route)
+                                    .put(
+                                        "tlsEndpoint",
+                                        r.endpoint.tlsEndpoint
+                                    ).put("admission", r.admission)
+                            )
+                        }
+                    }
+                )
                 .toString().toByteArray()
             val encrypted = try {
                 cipher.doFinal(json)
@@ -126,7 +149,7 @@ class CredentialStore internal constructor(context: Context, private val alias: 
             val target = file(device.id)
             val stream = target.startWrite()
             try {
-                stream.write(byteArrayOf(2, cipher.iv.size.toByte()))
+                stream.write(byteArrayOf(3, cipher.iv.size.toByte()))
                 stream.write(byteArrayOf((header.size shr 8).toByte(), header.size.toByte()))
                 stream.write(header)
                 stream.write(cipher.iv)
@@ -163,9 +186,9 @@ class CredentialStore internal constructor(context: Context, private val alias: 
                 }
                 out.toByteArray().also { require(it.size <= 16384) }
             }
-            require(bytes.size > 30 && bytes[0] in byteArrayOf(1, 2) && bytes[1] == 12.toByte())
+            require(bytes.size > 30 && bytes[0] in byteArrayOf(1, 2, 3) && bytes[1] == 12.toByte())
             val version = bytes[0].toInt()
-            val headerSize = if (version ==
+            val headerSize = if (version >=
                 2
             ) {
                 ((bytes[2].toInt() and 255) shl 8) + (bytes[3].toInt() and 255)
@@ -173,9 +196,9 @@ class CredentialStore internal constructor(context: Context, private val alias: 
                 0
             }
             require(headerSize in 0..1024)
-            val offset = if (version == 2) 4 + headerSize else 2
+            val offset = if (version >= 2) 4 + headerSize else 2
             require(bytes.size > offset + 28)
-            val header = if (version == 2) bytes.copyOfRange(4, offset) else byteArrayOf()
+            val header = if (version >= 2) bytes.copyOfRange(4, offset) else byteArrayOf()
             val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
                 init(
                     Cipher.DECRYPT_MODE,
@@ -192,7 +215,16 @@ class CredentialStore internal constructor(context: Context, private val alias: 
                     if (version == 1) {
                         "${device.id}|${endpoint(device)}".toByteArray()
                     } else {
-                        "${device.id}|${endpoint(device)}|".toByteArray() + header
+                        (
+                            if (version ==
+                                3
+                            ) {
+                                "v3|${device.id}|${endpoint(device)}|"
+                            } else {
+                                "${device.id}|${endpoint(device)}|"
+                            }
+                            ).toByteArray() +
+                            header
                     }
                 )
             }
@@ -208,12 +240,12 @@ class CredentialStore internal constructor(context: Context, private val alias: 
                 json.getString("certificate"),
                 android.util.Base64.NO_WRAP
             )
-            if (version == 2) {
+            if (version >= 2) {
                 val metadata = JSONObject(String(header))
                 require(metadata.getString("id") == agentId)
                 require(
                     metadata.getString("trust") ==
-                        com.truedmgdev.deckline.data.remote.TrustedTransport.fingerprint(
+                        TrustedTransport.fingerprint(
                             certificate
                         )
                 )
@@ -233,10 +265,32 @@ class CredentialStore internal constructor(context: Context, private val alias: 
                 json.getString("token"),
                 json.optString("clientId").takeIf { it.isNotEmpty() && it != "null" },
                 endpoints,
-                version == 1
+                version == 1,
+                if (version == 3) {
+                    json.getJSONArray("relays").let { a ->
+                        require(a.length() <= 4)
+                        (0 until a.length()).map { index ->
+                            val r = a.getJSONObject(index)
+                            val endpoint = RelayEndpoint(
+                                r.getString("id"),
+                                r.getString("url"),
+                                r.getString("route"),
+                                r.getString("tlsEndpoint"),
+                                true
+                            )
+                            RelayValidation.check(
+                                endpoint,
+                                r.getString("admission")
+                            )
+                            RelayAccess(endpoint, r.getString("admission"))
+                        }
+                    }
+                } else {
+                    emptyList()
+                }
             )
         } catch (_: Exception) {
-            target.delete()
+            // Keep the encrypted record available for recovery after a failed read.
             throw RemoteFailure(FailureKind.CREDENTIALS)
         }
     }

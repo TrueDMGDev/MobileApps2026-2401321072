@@ -6,8 +6,12 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
+import com.truedmgdev.deckline.data.relay.RelayValidation
+import com.truedmgdev.deckline.data.repository.DeviceRegistry
 import com.truedmgdev.deckline.data.security.CredentialStore
 import com.truedmgdev.deckline.data.security.Credentials
+import com.truedmgdev.deckline.data.security.DeviceCredentials
+import com.truedmgdev.deckline.domain.model.ConnectionMode
 import com.truedmgdev.deckline.domain.model.Device
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -40,7 +44,11 @@ enum class ConnectionStatus {
     INCOMPATIBLE_API,
     UNREACHABLE,
     CREDENTIALS_UNAVAILABLE,
-    INVALID_RESPONSE
+    INVALID_RESPONSE,
+    RELAY_DENIED,
+    AGENT_OFFLINE,
+    RELAY_BUSY,
+    RELAY_UNREACHABLE
 }
 data class ConnectionState(
     val deviceId: String? = null,
@@ -50,16 +58,27 @@ data class ConnectionState(
     val history: List<Telemetry> = emptyList(),
     val stale: Boolean = true,
     val transport: String? = null,
-    val activeEndpoint: String? = null
+    val activeEndpoint: String? = null,
+    val connectionPath: String? = null
 )
 object ConnectionPolicy {
     fun retryDelay(attempt: Int, jitter: Double): Long = (
         (1000L shl attempt.coerceIn(0, 5)).coerceAtMost(30000) *
             jitter.coerceIn(0.8, 1.2)
         ).toLong().coerceAtMost(30000)
-    fun terminal(kind: FailureKind): Boolean = kind != FailureKind.UNREACHABLE
+    fun terminal(kind: FailureKind): Boolean = kind !in
+        setOf(
+            FailureKind.UNREACHABLE,
+            FailureKind.AGENT_OFFLINE,
+            FailureKind.RELAY_BUSY,
+            FailureKind.RELAY_UNREACHABLE
+        )
     fun stale(receivedAt: Long, now: Long): Boolean = now - receivedAt >= 5000
     fun status(kind: FailureKind): ConnectionStatus = when (kind) {
+        FailureKind.RELAY_DENIED -> ConnectionStatus.RELAY_DENIED
+        FailureKind.AGENT_OFFLINE -> ConnectionStatus.AGENT_OFFLINE
+        FailureKind.RELAY_BUSY -> ConnectionStatus.RELAY_BUSY
+        FailureKind.RELAY_UNREACHABLE -> ConnectionStatus.RELAY_UNREACHABLE
         FailureKind.AUTHENTICATION -> ConnectionStatus.AUTHENTICATION_FAILED
         FailureKind.CERTIFICATE, FailureKind.IDENTITY -> ConnectionStatus.CERTIFICATE_MISMATCH
         FailureKind.INCOMPATIBLE_API -> ConnectionStatus.INCOMPATIBLE_API
@@ -75,7 +94,7 @@ object ConnectionPolicy {
 class ConnectionRepository @Inject constructor(
     @ApplicationContext context: Context,
     credentials: CredentialStore,
-    registry: com.truedmgdev.deckline.data.repository.DeviceRegistry
+    registry: DeviceRegistry
 ) : ConnectionSession(
     credentials,
     {
@@ -93,7 +112,7 @@ class ConnectionRepository @Inject constructor(
 )
 
 open class ConnectionSession(
-    private val credentials: com.truedmgdev.deckline.data.security.DeviceCredentials,
+    private val credentials: DeviceCredentials,
     private val permission: () -> Boolean,
     private val transportFactory: (Device, Credentials) -> DeviceTransport,
     private val scope: CoroutineScope,
@@ -109,6 +128,46 @@ open class ConnectionSession(
     private var desired = false
     private var foreground = false
     private var session: Job? = null
+    private val disconnected = mutableSetOf<String>()
+    private var lastNetworkChange = Long.MIN_VALUE
+    private var pendingNetwork: Job? = null
+    fun canUseRelay(device: Device): Boolean = device.connectionMode != ConnectionMode.DIRECT &&
+        device.relays.any { it.verified }
+
+    @Synchronized fun networkChanged() {
+        val time = elapsed()
+        if (!foreground || !desired) return
+        val remaining = if (lastNetworkChange == Long.MIN_VALUE) {
+            0
+        } else {
+            (10000 - (time - lastNetworkChange)).coerceAtLeast(0)
+        }
+        if (remaining > 0) {
+            if (pendingNetwork?.isActive != true) {
+                pendingNetwork = scope.launch {
+                    delay(remaining)
+                    synchronized(this@ConnectionSession) {
+                        pendingNetwork = null
+                        networkChanged()
+                    }
+                }
+            }
+            return
+        }
+        cancelNetworkReevaluation()
+        lastNetworkChange = time
+        stop()
+        mutable.value =
+            mutable.value.copy(
+                stale = true,
+                sample = null,
+                history = emptyList(),
+                transport = null,
+                activeEndpoint = null,
+                connectionPath = null
+            )
+        start()
+    }
 
     @Volatile private var generation = 0L
     fun permitted(): Boolean = permission()
@@ -116,11 +175,13 @@ open class ConnectionSession(
     @Synchronized fun select(device: Device?) {
         if (selected?.id == device?.id && selected?.host == device?.host &&
             selected?.port == device?.port &&
-            selected?.endpoints == device?.endpoints
+            selected?.endpoints == device?.endpoints && selected?.relays == device?.relays &&
+            selected?.connectionMode == device?.connectionMode
         ) {
             selected = device
             return
         }
+        cancelNetworkReevaluation()
         stop()
         selected = device
         desired = false
@@ -139,7 +200,9 @@ open class ConnectionSession(
                         device?.id,
                         if (paired) ConnectionStatus.DISCONNECTED else ConnectionStatus.UNPAIRED
                     )
-                if (paired && device != null && permitted()) {
+                if (paired && device != null && device.id !in disconnected &&
+                    (permitted() || canUseRelay(device))
+                ) {
                     desired = true
                     start()
                 }
@@ -150,6 +213,7 @@ open class ConnectionSession(
     @Synchronized fun foreground(value: Boolean) {
         foreground = value
         if (!value) {
+            cancelNetworkReevaluation()
             stop()
             mutable.value =
                 mutable.value.copy(
@@ -162,12 +226,15 @@ open class ConnectionSession(
     }
 
     @Synchronized fun connect(device: Device) {
+        disconnected.remove(device.id)
         if (selected != device) select(device)
         desired = true
         start()
     }
 
     @Synchronized fun disconnect() {
+        cancelNetworkReevaluation()
+        selected?.let { disconnected.add(it.id) }
         desired = false
         stop()
         mutable.value =
@@ -175,7 +242,8 @@ open class ConnectionSession(
                 status = ConnectionStatus.DISCONNECTED,
                 stale = true,
                 transport = null,
-                activeEndpoint = null
+                activeEndpoint = null,
+                connectionPath = null
             )
     }
 
@@ -199,6 +267,10 @@ open class ConnectionSession(
             desired = false
         }
     }
+    private fun cancelNetworkReevaluation() {
+        pendingNetwork?.cancel()
+        pendingNetwork = null
+    }
     private fun stop() {
         generation++
         session?.cancel()
@@ -207,7 +279,7 @@ open class ConnectionSession(
     private fun start() {
         if (!foreground || !desired || session?.isActive == true) return
         val device = selected ?: return
-        if (!permitted()) {
+        if (!permitted() && !canUseRelay(device)) {
             permissionDenied()
             return
         }
@@ -218,7 +290,11 @@ open class ConnectionSession(
             while (true) {
                 coroutineContext.ensureActive()
                 try {
-                    if (!permitted()) throw RemoteFailure(FailureKind.PERMISSION)
+                    if (!permitted() &&
+                        !canUseRelay(device)
+                    ) {
+                        throw RemoteFailure(FailureKind.PERMISSION)
+                    }
                     val credential = credentials.load(device) ?: run {
                         if (current == generation) mutable.value = ConnectionState(device.id)
                         return@launch
@@ -235,7 +311,7 @@ open class ConnectionSession(
                             stale = true
                         )
                     }
-                    val candidates = EndpointPolicy.candidates(device, credential)
+                    val candidates = TransportPolicy.candidates(device, credential, permitted())
                     var candidateIndex = 0
                     var chosen: Device? = null
                     var opened: DeviceTransport? = null
@@ -258,7 +334,13 @@ open class ConnectionSession(
                             candidateTransport.close()
                             if (e is CancellationException) throw e
                             val failure = TrustedTransport.failure(e)
-                            if (failure.kind != FailureKind.UNREACHABLE ||
+                            if (failure.kind !in
+                                setOf(
+                                    FailureKind.UNREACHABLE,
+                                    FailureKind.AGENT_OFFLINE,
+                                    FailureKind.RELAY_BUSY,
+                                    FailureKind.RELAY_UNREACHABLE
+                                ) ||
                                 candidateIndex == candidates.size
                             ) {
                                 throw failure
@@ -275,7 +357,15 @@ open class ConnectionSession(
                                 status = ConnectionStatus.CONNECTED,
                                 info = info,
                                 transport = "WSS",
-                                activeEndpoint = CredentialStore.endpoint(active)
+                                activeEndpoint =
+                                    active.selectedRelay?.url ?: CredentialStore.endpoint(active),
+                                connectionPath = if (active.selectedRelay ==
+                                    null
+                                ) {
+                                    "LAN"
+                                } else {
+                                    "Relay"
+                                }
                             )
                         }
                         val received = java.util.concurrent.atomic.AtomicLong(
@@ -284,7 +374,7 @@ open class ConnectionSession(
                         val watch = launch {
                             while (true) {
                                 delay(1000)
-                                if (!permitted()) {
+                                if (!permitted() && active.selectedRelay == null) {
                                     transport.close()
                                     update(current) {
                                         it.copy(
@@ -349,7 +439,7 @@ open class ConnectionSession(
                 ) {
                     throw cancelled
                 } catch (error: Exception) {
-                    val failure = if (!permitted()) {
+                    val failure = if (!permitted() && !canUseRelay(device)) {
                         RemoteFailure(
                             FailureKind.PERMISSION
                         )
@@ -361,7 +451,8 @@ open class ConnectionSession(
                             status = ConnectionPolicy.status(failure.kind),
                             stale = true,
                             transport = null,
-                            activeEndpoint = null
+                            activeEndpoint = null,
+                            connectionPath = null
                         )
                     }
                     if (ConnectionPolicy.terminal(failure.kind)) {
@@ -429,5 +520,60 @@ object EndpointPolicy {
             .filter { CredentialStore.endpoint(it) in credential.allowedEndpoints }.take(8)
         if (choices.isEmpty()) throw RemoteFailure(FailureKind.CREDENTIALS)
         return choices
+    }
+}
+
+/** Reachability failures may advance to another candidate; security failures never do. */
+object TransportPolicy {
+    fun candidates(device: Device, credential: Credentials, lanPermission: Boolean): List<Device> {
+        val mode = device.connectionMode
+        val relays = device.relays.filter {
+            it.verified &&
+                credential.relays.any { c ->
+                    RelayValidation.same(it, c.endpoint)
+                }
+        }.sortedBy { it.priority }
+        val direct = if (lanPermission &&
+            mode != ConnectionMode.RELAY
+        ) {
+            val all = runCatching {
+                EndpointPolicy.candidates(device, credential)
+            }.getOrDefault(emptyList())
+            if (relays.isEmpty()) {
+                all
+            } else {
+                all.filter { d ->
+                    device.endpoints.any {
+                        it.verified &&
+                            it.host == d.host &&
+                            it.port == d.port
+                    }
+                }.take(2).map { it.copy(fastDirect = true) }
+            }
+        } else {
+            emptyList()
+        }
+        val remote = if (mode ==
+            ConnectionMode.DIRECT
+        ) {
+            emptyList()
+        } else {
+            relays.map { e ->
+                val logical = okhttp3.HttpUrl.Companion.run { e.tlsEndpoint.toHttpUrl() }
+                device.copy(host = logical.host, port = logical.port, selectedRelay = e)
+            }
+        }
+        return (direct + remote).ifEmpty {
+            throw RemoteFailure(
+                if (!lanPermission &&
+                    mode != ConnectionMode.RELAY &&
+                    relays.isEmpty()
+                ) {
+                    FailureKind.PERMISSION
+                } else {
+                    FailureKind.CREDENTIALS
+                }
+            )
+        }
     }
 }

@@ -24,7 +24,7 @@ class SettingsViewModelTest {
 
         assertEquals(BuildConfig.VERSION_NAME, info.versionName)
         assertEquals(BuildConfig.VERSION_CODE, info.versionCode)
-        assertEquals("0.4.0", info.versionName)
-        assertEquals(4, info.versionCode)
+        assertEquals("0.5.0", info.versionName)
+        assertEquals(5, info.versionCode)
     }
 }

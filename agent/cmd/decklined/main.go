@@ -3,11 +3,11 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"github.com/TrueDMGDev/MobileApps2026-2401321072/agent/internal/localcontrol"
+	"github.com/TrueDMGDev/MobileApps2026-2401321072/relay/connector"
 	qr "github.com/piglig/go-qr/v2"
 	"io"
 	"os"
@@ -22,12 +22,14 @@ import (
 	"github.com/TrueDMGDev/MobileApps2026-2401321072/agent/internal/telemetry"
 )
 
-const version = "0.4.0"
+const version = "0.5.0"
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		switch args[0] {
+		case "relay":
+			return relayCommand(args[1:], stdout, stderr)
 		case "clients":
 			return clients(args[1:], stdout, stderr)
 		case "configure", "pair", "init", "serve", "fingerprint", "rotate-token", "revoke-token":
@@ -92,10 +94,12 @@ func command(name string, args []string, stdout, stderr io.Writer) int {
 	iface := ""
 	var additional []string
 	endpoint := ""
+	directOnly := false
 	f := flag.NewFlagSet(name, flag.ContinueOnError)
 	f.SetOutput(stderr)
 	f.StringVar(&dir, "state-dir", dir, "private agent state directory")
 	if name == "pair" {
+		f.BoolVar(&directOnly, "direct-only", false, "emit the original direct-only QR")
 		f.StringVar(&endpoint, "endpoint", "", "explicit https://IP:port matching the configured listener")
 	}
 	if name == "init" || name == "configure" {
@@ -124,7 +128,7 @@ func command(name string, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "Endpoint and certificate replaced; agent identity and client hashes retained. Restart serve, then explicitly re-pair Android trust.")
 		return 0
 	case "pair":
-		return pair(store, endpoint, stdout, stderr)
+		return pair(store, endpoint, directOnly, stdout, stderr)
 	case "init":
 		if e := cfg.Validate(); e != nil {
 			return fail(e)
@@ -191,10 +195,42 @@ func command(name string, args []string, stdout, stderr io.Writer) int {
 		groupCtx, stopAll := context.WithCancel(ctx)
 		defer stopAll()
 		server.Context = groupCtx
+		relay, relayErr := store.Relay()
+		if relayErr != nil {
+			return fail(relayErr)
+		}
+		listening := make(chan string, len(settings.Addresses()))
+		server.OnListening = func(address string) { listening <- address }
 		results := make(chan error, len(settings.Addresses()))
 		for _, address := range settings.Addresses() {
 			go func() { results <- server.Serve(groupCtx, address, cert, key) }()
 		}
+		remaining := len(settings.Addresses())
+		for ready := 0; ready < len(settings.Addresses()); ready++ {
+			select {
+			case <-listening:
+			case e = <-results:
+				remaining--
+				stopAll()
+				for range remaining {
+					<-results
+				}
+				if e != nil {
+					return fail(e)
+				}
+				return 0
+			}
+		}
+		relayDone := make(chan struct{})
+		if relay != nil {
+			go func() {
+				defer close(relayDone)
+				_ = (connector.Connector{Registration: relay.Registration, Destination: relay.Destination, Allowed: settings.Addresses(), Status: func(state string) { fmt.Fprintln(stdout, "Relay:", state) }}).Run(groupCtx)
+			}()
+		} else {
+			close(relayDone)
+		}
+		defer func() { stopAll(); <-relayDone }()
 		e = <-results
 		stopAll()
 		for range len(settings.Addresses()) - 1 {
@@ -261,7 +297,7 @@ func clients(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 }
-func pair(store provision.Store, endpoint string, stdout, stderr io.Writer) int {
+func pair(store provision.Store, endpoint string, directOnly bool, stdout, stderr io.Writer) int {
 	// A redirected QR could leak a live enrollment secret into a log or artifact.
 	terminal, ok := stdout.(*os.File)
 	if !ok {
@@ -274,13 +310,17 @@ func pair(store provision.Store, endpoint string, stdout, stderr io.Writer) int 
 		return 2
 	}
 	var p provision.Pairing
-	if e = localcontrol.Request(context.Background(), store, "/pair", map[string]string{"endpoint": endpoint}, &p); e != nil {
+	if e = localcontrol.Request(context.Background(), store, "/pair", map[string]any{"endpoint": endpoint, "directOnly": directOnly}, &p); e != nil {
 		fmt.Fprintln(stderr, e)
 		return 2
 	}
 	defer localcontrol.Request(context.Background(), store, "/cancel", map[string]string{"sessionId": p.SessionID}, nil)
-	b, _ := json.Marshal(p)
-	code, e := qr.Encode(string(b))
+	text, e := provision.EncodePairing(p)
+	if e != nil {
+		fmt.Fprintln(stderr, "QR payload too large; session canceled")
+		return 2
+	}
+	code, e := qr.Encode(text)
 	if e != nil {
 		fmt.Fprintln(stderr, "QR generation failed; session canceled")
 		return 2

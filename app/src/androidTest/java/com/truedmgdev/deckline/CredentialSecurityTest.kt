@@ -19,6 +19,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -54,7 +55,8 @@ class CredentialSecurityTest {
             ) {
                 assertEquals(FailureKind.CREDENTIALS, error.kind)
             }
-            assertNull(store.load(device))
+            // Failed association must not destroy the unrelated valid encrypted record.
+            assertEquals(fake.token, store.load(device)!!.token)
             store.save(device, fake)
             val corrupt = file.readBytes().apply {
                 this[lastIndex] =
@@ -69,7 +71,15 @@ class CredentialSecurityTest {
             ) {
                 assertEquals(FailureKind.CREDENTIALS, error.kind)
             }
-            assertNull(store.load(device))
+            assertArrayEquals(corrupt, file.readBytes())
+            try {
+                store.load(device)
+                fail("corrupt record accepted on retry")
+            } catch (
+                error: RemoteFailure
+            ) {
+                assertEquals(FailureKind.CREDENTIALS, error.kind)
+            }
         } finally {
             store.erase(device.id)
         }
@@ -137,7 +147,7 @@ class CredentialSecurityTest {
             ) {
                 assertEquals(FailureKind.CREDENTIALS, error.kind)
             }
-            assertNull(store.load(device))
+            assertTrue(File(context.noBackupFilesDir, "credentials/${device.id}.bin").exists())
             store.save(device, fake)
             assertEquals(fake.agentId, store.load(device)!!.agentId)
         } finally {

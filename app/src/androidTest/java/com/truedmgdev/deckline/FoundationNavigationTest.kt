@@ -36,7 +36,7 @@ class FoundationNavigationTest {
             assertScreen(scenario, R.string.devices, R.string.offline_status)
             onView(withId(R.id.settings)).perform(click())
             assertScreen(scenario, R.string.settings, R.string.appearance_settings)
-            onView(withId(R.id.app_version)).check(matches(withText("Version 0.4.0 (4)")))
+            onView(withId(R.id.app_version)).check(matches(withText("Version 0.5.0 (5)")))
             scenario.recreate()
             assertScreen(scenario, R.string.settings, R.string.appearance_settings)
             pressBack()

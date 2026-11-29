@@ -9,6 +9,18 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface WorkspaceDao {
+    @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE)
+    suspend fun saveRelay(item: RelayEntity)
+
+    @Query("SELECT * FROM relay_endpoints WHERE deviceId = :id ORDER BY priority, id")
+    suspend fun relays(id: String): List<RelayEntity>
+
+    @Query("DELETE FROM relay_endpoints WHERE id = :id")
+    suspend fun deleteRelay(id: String)
+
+    @Query("DELETE FROM relay_endpoints WHERE deviceId = :id")
+    suspend fun clearRelays(id: String)
+
     @Transaction
     @Query("SELECT * FROM devices ORDER BY createdAt, id")
     fun observeWorkspace(): Flow<List<DeviceWorkspace>>

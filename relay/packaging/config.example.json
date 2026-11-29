@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "listen": "127.0.0.1:8787",
+  "publicUrl": "https://relay.example.invalid",
+  "mode": "reverse-proxy",
+  "registry": "/var/lib/deckline-relay/registry.json",
+  "maxRegistrations": 64,
+  "maxAgents": 32,
+  "maxSessions": 64,
+  "perRoute": 8,
+  "requestsPerMinute": 30,
+  "pendingSeconds": 8,
+  "idleSeconds": 60,
+  "bytesPerSecond": 262144,
+  "log": "errors"
+}

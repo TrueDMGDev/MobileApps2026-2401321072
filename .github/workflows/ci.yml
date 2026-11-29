@@ -43,18 +43,21 @@ jobs:
           retention-days: 7
 
   go:
+    strategy:
+      matrix:
+        component: [agent, relay]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:
       run:
-        working-directory: agent
+        working-directory: ${{ matrix.component }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: actions/setup-go@v7
         with:
-          go-version-file: agent/go.mod
+          go-version-file: ${{ matrix.component }}/go.mod
           cache: false
       - name: Check Go formatting
         run: test -z "$(gofmt -l .)"
@@ -63,11 +66,11 @@ jobs:
       - name: Vet
         run: go vet ./...
       - name: Build CLI
-        run: go build -o bin/decklined ./cmd/decklined
+        run: go build -o bin/ ./cmd/...
       - name: Save Go coverage
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: go-coverage
-          path: agent/coverage.out
+          name: go-coverage-${{ matrix.component }}
+          path: ${{ matrix.component }}/coverage.out
           retention-days: 7

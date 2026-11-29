@@ -10,8 +10,12 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
 
-class RemoteFailure(val kind: FailureKind) : Exception(kind.name)
+class RemoteFailure(val kind: FailureKind) : java.io.IOException(kind.name)
 enum class FailureKind {
+    RELAY_DENIED,
+    AGENT_OFFLINE,
+    RELAY_BUSY,
+    RELAY_UNREACHABLE,
     AUTHENTICATION,
     CERTIFICATE,
     IDENTITY,

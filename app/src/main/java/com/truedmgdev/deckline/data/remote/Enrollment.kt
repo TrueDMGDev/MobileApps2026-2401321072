@@ -7,11 +7,16 @@ import com.google.gson.JsonPrimitive
 import com.google.gson.Strictness
 import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
+import com.truedmgdev.deckline.data.relay.RelayValidation
+import com.truedmgdev.deckline.data.relay.TunnelSocketFactory
 import com.truedmgdev.deckline.data.repository.DeviceRegistry
+import com.truedmgdev.deckline.data.repository.DuplicateAgent
 import com.truedmgdev.deckline.data.security.CredentialStore
 import com.truedmgdev.deckline.data.security.Credentials
+import com.truedmgdev.deckline.data.security.RelayAccess
 import com.truedmgdev.deckline.domain.Validation
 import com.truedmgdev.deckline.domain.model.Device
+import com.truedmgdev.deckline.domain.model.RelayEndpoint
 import java.io.StringReader
 import java.util.UUID
 import javax.inject.Inject
@@ -32,7 +37,9 @@ class PairingCode(
     val fingerprint: String,
     val sessionId: String,
     val secret: String,
-    val expiresAt: Long
+    val expiresAt: Long,
+    val relay: RelayAccess? = null,
+    val tlsEndpoint: String = endpoints.first()
 )
 enum class EnrollmentProblem { FORMAT, VERSION, EXPIRED, REJECTED, BUSY, STORAGE }
 class EnrollmentFailure(
@@ -93,14 +100,18 @@ object PairingCodec {
         if (text.toByteArray().size > 4096) reject()
         var stage = "json"
         try {
-            val reader = JsonReader(StringReader(text)).apply { strictness = Strictness.STRICT }
+            val decoded = if (text.startsWith("DLP2:")) inflate(text.substring(5)) else text
+            val reader = JsonReader(StringReader(decoded)).apply { strictness = Strictness.STRICT }
             val q = read(reader).asJsonObject
             if (reader.peek() != JsonToken.END_DOCUMENT) reject()
-            if (q.keySet() !=
+            val version = q["version"]?.asString
+            val expected =
                 setOf(
                     "protocol", "version", "agentId", "name", "endpoints",
                     "fingerprint", "sessionId", "secret", "expiresAt"
                 )
+            if (q.keySet() !=
+                (if (version == "2") expected + setOf("relay", "tlsEndpoint") else expected)
             ) {
                 reject()
             }
@@ -111,7 +122,7 @@ object PairingCodec {
             }
             if (string("protocol") != "deckline-pair") reject()
             if (!q["version"].asJsonPrimitive.isNumber ||
-                q["version"].asString != "1"
+                q["version"].asString !in setOf("1", "2")
             ) {
                 throw EnrollmentFailure(EnrollmentProblem.VERSION)
             }
@@ -153,7 +164,35 @@ object PairingCodec {
                 endpoint(e["url"].asString)
             }
             if (endpoints.size !in 1..8 || endpoints.distinct().size != endpoints.size) reject()
-            return PairingCode(id, name, endpoints, fp, session, secret, expires)
+            val relay = if (version == "2") {
+                val e = q["relay"].asJsonObject
+                if (e.keySet() != setOf("url", "route", "admission") ||
+                    e.entrySet().any {
+                        !it.value.isJsonPrimitive ||
+                            !it.value.asJsonPrimitive.isString
+                    }
+                ) {
+                    reject()
+                }
+                val logical = endpoint(string("tlsEndpoint"))
+                if (logical !in endpoints) reject()
+                val metadata = RelayEndpoint(
+                    UUID.randomUUID().toString(),
+                    endpoint(e["url"].asString),
+                    e["route"].asString,
+                    logical,
+                    true
+                )
+                val admission = e["admission"].asString
+                RelayValidation.check(metadata, admission)
+                RelayAccess(metadata, admission)
+            } else {
+                null
+            }
+            return PairingCode(
+                id, name, endpoints, fp, session, secret, expires, relay,
+                relay?.endpoint?.tlsEndpoint ?: endpoints.first()
+            )
         } catch (e: EnrollmentFailure) {
             if (e.problem == EnrollmentProblem.FORMAT && e.validationStage == null) {
                 throw EnrollmentFailure(e.problem, validationStage = stage)
@@ -164,6 +203,32 @@ object PairingCodec {
                 EnrollmentProblem.FORMAT,
                 validationStage = "$stage:${e.javaClass.simpleName}"
             )
+        }
+    }
+    private fun inflate(text: String): String {
+        if (!text.matches(Regex("[A-Za-z0-9_-]+"))) reject()
+        val compressed =
+            okio.ByteString.Companion.run { text.decodeBase64() }?.toByteArray() ?: reject()
+        val inflater = java.util.zip.Inflater()
+        try {
+            inflater.setInput(compressed)
+            val bytes = ByteArray(4097)
+            var n = 0
+            while (!inflater.finished() && n < bytes.size) {
+                val count = inflater.inflate(bytes, n, bytes.size - n)
+                if (count == 0 && !inflater.finished()) reject()
+                n += count
+            }
+            if (n > 4096 || !inflater.finished() || inflater.remaining != 0 ||
+                inflater.needsDictionary()
+            ) {
+                reject()
+            }
+            return Charsets.UTF_8.newDecoder().onMalformedInput(
+                java.nio.charset.CodingErrorAction.REPORT
+            ).decode(java.nio.ByteBuffer.wrap(bytes, 0, n)).toString()
+        } finally {
+            inflater.end()
         }
     }
     fun endpoint(value: String): String {
@@ -195,84 +260,132 @@ object PairingCodec {
 
 /** A single direct enrollment exchange, also exercised with actual local TLS fixtures. */
 object EnrollmentExchange {
-    suspend fun redeem(code: PairingCode, clientName: String): Credentials =
-        withContext(Dispatchers.IO) {
-            if (code.expiresAt <=
-                System.currentTimeMillis()
-            ) {
-                throw EnrollmentFailure(EnrollmentProblem.EXPIRED)
-            }
-            val url = code.endpoints.first().toHttpUrl()
-            val target = Device("inspection", code.name, url.host, url.port)
-            val inspected = TrustedTransport.inspect(target)
-            if (inspected.fingerprint !=
-                code.fingerprint
-            ) {
-                throw RemoteFailure(FailureKind.CERTIFICATE)
-            }
-            coroutineContext.ensureActive()
-            if (code.expiresAt <=
-                System.currentTimeMillis()
-            ) {
-                throw EnrollmentFailure(EnrollmentProblem.EXPIRED)
-            }
-            val request = JsonObject().apply {
-                addProperty("agentId", code.agentId)
-                addProperty("sessionId", code.sessionId)
-                addProperty("secret", code.secret)
-                addProperty("clientName", clientName.take(64))
-            }
-            val client = TrustedTransport.client(inspected.der)
-            try {
-                val response = client.newCall(
-                    Request.Builder().url(code.endpoints.first() + "api/v1/enroll")
-                        .post(
-                            request.toString().toRequestBody("application/json".toMediaType())
-                        ).build()
-                ).execute()
-                val result = response.use {
-                    when (it.code) {
-                        201 -> Unit
-                        409 -> throw EnrollmentFailure(EnrollmentProblem.REJECTED)
-                        429, 503 -> throw EnrollmentFailure(EnrollmentProblem.BUSY)
-                        else -> throw RemoteFailure(FailureKind.MALFORMED)
-                    }
-                    val input = it.body ?: throw RemoteFailure(FailureKind.MALFORMED)
-                    val bytes = input.byteStream().use { stream ->
-                        val out = java.io.ByteArrayOutputStream()
-                        val buffer = ByteArray(512)
-                        while (out.size() <= 2048) {
-                            val count = stream.read(
-                                buffer,
-                                0,
-                                minOf(buffer.size, 2049 - out.size())
-                            )
-                            if (count < 0) break
-                            out.write(buffer, 0, count)
-                        }
-                        out.toByteArray()
-                    }
-                    if (bytes.size > 2048) throw RemoteFailure(FailureKind.MALFORMED)
-                    ApiCodec.objectFrom(String(bytes, Charsets.UTF_8))
-                }
-                if (result["agentId"].asString !=
-                    code.agentId
-                ) {
-                    throw RemoteFailure(FailureKind.IDENTITY)
-                }
-                val clientId = result["clientId"].asString
-                val token = result["token"].asString
-                if (!clientId.matches(Regex("[A-Za-z0-9_-]{22}")) ||
-                    !token.matches(Regex("[A-Za-z0-9_-]{43}"))
-                ) {
-                    throw RemoteFailure(FailureKind.MALFORMED)
-                }
-                Credentials(code.endpoints.first(), code.agentId, inspected.der, token, clientId)
-            } finally {
-                client.connectionPool.evictAll()
-                client.dispatcher.executorService.shutdown()
-            }
+    suspend fun redeem(
+        code: PairingCode,
+        clientName: String,
+        outerTls: javax.net.ssl.SSLContext? = null
+    ): Credentials = withContext(Dispatchers.IO) {
+        if (code.expiresAt <=
+            System.currentTimeMillis()
+        ) {
+            throw EnrollmentFailure(EnrollmentProblem.EXPIRED)
         }
+        val url = code.tlsEndpoint.toHttpUrl()
+        val target =
+            Device(
+                "inspection",
+                code.name,
+                url.host,
+                url.port,
+                selectedRelay = code.relay?.endpoint
+            )
+        val inspected = TrustedTransport.inspect(
+            target,
+            code.relay?.let { access ->
+                val endpoint = access.endpoint
+                TunnelSocketFactory(
+                    java.net.URI(
+                        endpoint.url.replaceFirst("https:", "wss:") +
+                            "relay/v1/routes/${endpoint.route}/client"
+                    ),
+                    "Bearer ${access.admission}",
+                    url.host,
+                    url.port,
+                    outerTls ?: javax.net.ssl.SSLContext.getDefault()
+                )
+            }
+        )
+        if (inspected.fingerprint !=
+            code.fingerprint
+        ) {
+            throw RemoteFailure(FailureKind.CERTIFICATE)
+        }
+        coroutineContext.ensureActive()
+        if (code.expiresAt <=
+            System.currentTimeMillis()
+        ) {
+            throw EnrollmentFailure(EnrollmentProblem.EXPIRED)
+        }
+        val request = JsonObject().apply {
+            addProperty("agentId", code.agentId)
+            addProperty("sessionId", code.sessionId)
+            addProperty("secret", code.secret)
+            addProperty("clientName", clientName.take(64))
+        }
+        val provisional =
+            Credentials(
+                code.tlsEndpoint,
+                code.agentId,
+                inspected.der,
+                "",
+                relays = listOfNotNull(code.relay)
+            )
+        val client =
+            code.relay?.let {
+                RelayValidation.client(
+                    it.endpoint,
+                    provisional,
+                    outerTls
+                )
+            }
+                ?: TrustedTransport.client(inspected.der)
+        try {
+            val response = client.newCall(
+                Request.Builder().url(code.tlsEndpoint + "api/v1/enroll")
+                    .post(
+                        request.toString().toRequestBody("application/json".toMediaType())
+                    ).build()
+            ).execute()
+            val result = response.use {
+                when (it.code) {
+                    201 -> Unit
+                    409 -> throw EnrollmentFailure(EnrollmentProblem.REJECTED)
+                    429, 503 -> throw EnrollmentFailure(EnrollmentProblem.BUSY)
+                    else -> throw RemoteFailure(FailureKind.MALFORMED)
+                }
+                val input = it.body ?: throw RemoteFailure(FailureKind.MALFORMED)
+                val bytes = input.byteStream().use { stream ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buffer = ByteArray(512)
+                    while (out.size() <= 2048) {
+                        val count = stream.read(
+                            buffer,
+                            0,
+                            minOf(buffer.size, 2049 - out.size())
+                        )
+                        if (count < 0) break
+                        out.write(buffer, 0, count)
+                    }
+                    out.toByteArray()
+                }
+                if (bytes.size > 2048) throw RemoteFailure(FailureKind.MALFORMED)
+                ApiCodec.objectFrom(String(bytes, Charsets.UTF_8))
+            }
+            if (result["agentId"].asString !=
+                code.agentId
+            ) {
+                throw RemoteFailure(FailureKind.IDENTITY)
+            }
+            val clientId = result["clientId"].asString
+            val token = result["token"].asString
+            if (!clientId.matches(Regex("[A-Za-z0-9_-]{22}")) ||
+                !token.matches(Regex("[A-Za-z0-9_-]{43}"))
+            ) {
+                throw RemoteFailure(FailureKind.MALFORMED)
+            }
+            Credentials(
+                code.tlsEndpoint,
+                code.agentId,
+                inspected.der,
+                token,
+                clientId,
+                relays = listOfNotNull(code.relay)
+            )
+        } finally {
+            client.connectionPool.evictAll()
+            client.dispatcher.executorService.shutdown()
+        }
+    }
 }
 
 @Singleton
@@ -282,7 +395,7 @@ class EnrollmentRepository @Inject constructor(
 ) {
     suspend fun enroll(code: PairingCode, clientName: String, existing: Device? = null): Device =
         withContext(Dispatchers.IO) {
-            val url = code.endpoints.first().toHttpUrl()
+            val url = code.tlsEndpoint.toHttpUrl()
             val device =
                 existing ?: Device(UUID.randomUUID().toString(), code.name, url.host, url.port)
             val duplicates = registry.matching(code.agentId, code.fingerprint)
@@ -290,9 +403,14 @@ class EnrollmentRepository @Inject constructor(
                     it.id != existing?.id
                 }
             ) {
-                throw com.truedmgdev.deckline.data.repository.DuplicateAgent(duplicates.first().id)
+                throw DuplicateAgent(duplicates.first().id)
             }
             val old = runCatching { secrets.load(device) }.getOrNull()
+            if ((device.agentId != null && device.agentId != code.agentId) ||
+                (old != null && old.agentId != code.agentId)
+            ) {
+                throw RemoteFailure(FailureKind.IDENTITY)
+            }
             val issued = EnrollmentExchange.redeem(code, clientName)
             val credential =
                 Credentials(
@@ -301,12 +419,39 @@ class EnrollmentRepository @Inject constructor(
                     issued.certificate,
                     issued.token,
                     issued.clientId,
-                    listOf(issued.endpoint)
+                    if (code.relay ==
+                        null
+                    ) {
+                        listOf(issued.endpoint)
+                    } else {
+                        (
+                            old?.allowedEndpoints
+                                ?: listOf(CredentialStore.endpoint(device))
+                            )
+                    },
+                    relays = if (code.relay ==
+                        null
+                    ) {
+                        emptyList()
+                    } else {
+                        (
+                            (old?.relays ?: emptyList()).filterNot {
+                                it.endpoint.url ==
+                                    code.relay.endpoint.url &&
+                                    it.endpoint.route == code.relay.endpoint.route
+                            } +
+                                code.relay
+                            ).takeLast(4)
+                    }
                 )
             try {
                 coroutineContext.ensureActive()
                 secrets.save(device, credential)
-                val target = device.copy(host = url.host, port = url.port)
+                val target = device.copy(
+                    host = url.host,
+                    port = url.port,
+                    selectedRelay = code.relay?.endpoint
+                )
                 val info = AgentTransport(target, credential).use { it.info() }
                 if (info.id != code.agentId) throw RemoteFailure(FailureKind.IDENTITY)
                 registry.remember(target, credential, info)

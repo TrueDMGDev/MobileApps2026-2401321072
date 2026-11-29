@@ -1,6 +1,6 @@
 # decklined
 
-Regular-user Linux telemetry agent, version 0.4.0. Build from this directory:
+Regular-user Linux telemetry agent, version 0.5.0. Build from this directory:
 
 ```sh
 go build -o ./bin/decklined ./cmd/decklined
@@ -130,3 +130,14 @@ go build ./cmd/decklined
 
 CI retains `go test -race`; SteamOS may lack the C headers needed to run it locally.
 Do not install system packages or change the immutable filesystem to bypass that.
+
+## Optional relay (M3.2)
+
+See [relay setup](../relay/README.md) for local operator registration, protected bundle transfer,
+agent configuration, QR v2 enrollment and direct/relay selection. Configuration never opens a
+new agent inbound port. The connector starts only after this process owns its configured API
+listeners, reconnects with jittered backoff and leaves local telemetry independent of the relay.
+The relay cannot terminate agent TLS or issue operational client credentials. `pair --direct-only`
+retains QR v1 compatibility. [Protocol and limits](../relay/PROTOCOL.md) and [manual LXC/NPM
+instructions](../relay/packaging/MANUAL-LXC.md) distinguish implementation from public deployment.
+Build agent and relay from the same checkout because agent/go.mod uses a local module replace.

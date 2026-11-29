@@ -1,5 +1,6 @@
 package com.truedmgdev.deckline.data.remote
 
+import com.truedmgdev.deckline.data.relay.RelayValidation
 import com.truedmgdev.deckline.data.security.CredentialStore
 import com.truedmgdev.deckline.data.security.Credentials
 import com.truedmgdev.deckline.domain.model.Device
@@ -57,15 +58,38 @@ object TrustedTransport {
             }
         }
     }
-    fun inspect(device: Device): InspectedCertificate {
+    fun inspect(device: Device, tunnel: javax.net.SocketFactory? = null): InspectedCertificate {
         try {
             val context = SSLContext.getInstance("TLS").apply {
                 init(null, arrayOf(manager(null)), null)
             }
-            val socket = context.socketFactory.createSocket() as SSLSocket
+            val socket = if (tunnel == null) {
+                context.socketFactory.createSocket() as SSLSocket
+            } else {
+                val raw = tunnel.createSocket()
+                try {
+                    raw.connect(
+                        java.net.InetSocketAddress.createUnresolved(device.host, device.port),
+                        5000
+                    )
+                    context.socketFactory.createSocket(
+                        raw,
+                        device.host,
+                        device.port,
+                        true
+                    ) as SSLSocket
+                } catch (e: Exception) {
+                    raw.close()
+                    throw e
+                }
+            }
             socket.use {
                 it.soTimeout = 5000
-                it.connect(java.net.InetSocketAddress(device.host, device.port), 5000)
+                if (tunnel ==
+                    null
+                ) {
+                    it.connect(java.net.InetSocketAddress(device.host, device.port), 5000)
+                }
                 it.sslParameters =
                     it.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS" }
                 it.startHandshake()
@@ -83,6 +107,8 @@ object TrustedTransport {
                     fingerprint(cert.encoded)
                 )
             }
+        } catch (e: RemoteFailure) {
+            throw e
         } catch (
             e: javax.net.ssl.SSLException
         ) {
@@ -131,11 +157,18 @@ object TrustedTransport {
             .writeTimeout(5, TimeUnit.SECONDS).callTimeout(8, TimeUnit.SECONDS)
             .pingInterval(15, TimeUnit.SECONDS).build()
     }
-    fun failure(error: Throwable): RemoteFailure = when (error) {
-        is RemoteFailure -> error
-        is javax.net.ssl.SSLException -> RemoteFailure(FailureKind.CERTIFICATE)
-        is SecurityException -> RemoteFailure(FailureKind.PERMISSION)
-        else -> RemoteFailure(FailureKind.UNREACHABLE)
+    fun failure(error: Throwable): RemoteFailure {
+        var current: Throwable? = error
+        repeat(12) {
+            if (current is RemoteFailure) return current as RemoteFailure
+            current = current?.cause
+        }
+        return when (error) {
+            is RemoteFailure -> error
+            is javax.net.ssl.SSLException -> RemoteFailure(FailureKind.CERTIFICATE)
+            is SecurityException -> RemoteFailure(FailureKind.PERMISSION)
+            else -> RemoteFailure(FailureKind.UNREACHABLE)
+        }
     }
 }
 
@@ -159,9 +192,25 @@ interface DeviceTransport : AutoCloseable {
     suspend fun stream(consume: (Telemetry) -> Unit): Boolean
 }
 
-class AgentTransport(private val device: Device, private val credential: Credentials) :
-    DeviceTransport {
-    private val client = TrustedTransport.client(credential.certificate)
+class AgentTransport(
+    private val device: Device,
+    private val credential: Credentials,
+    outerTls: javax.net.ssl.SSLContext? = null
+) : DeviceTransport {
+    private val client =
+        device.selectedRelay?.let {
+            RelayValidation.client(it, credential, outerTls)
+        }
+            ?: TrustedTransport.client(credential.certificate).let {
+                if (device.fastDirect) {
+                    it.newBuilder().connectTimeout(
+                        1500,
+                        TimeUnit.MILLISECONDS
+                    ).callTimeout(3, TimeUnit.SECONDS).build()
+                } else {
+                    it
+                }
+            }
     private val api = Retrofit.Builder().baseUrl(
         CredentialStore.endpoint(device)
     ).client(client).build().create(AgentApi::class.java)

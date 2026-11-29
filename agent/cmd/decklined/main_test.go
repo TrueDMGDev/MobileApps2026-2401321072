@@ -17,7 +17,7 @@ func TestRun(t *testing.T) {
 		{"no args", nil, 0, "Read-only telemetry over authenticated HTTPS/WSS", ""},
 		{"help", []string{"--help"}, 0, "", "Usage: decklined"},
 		{"short help", []string{"-h"}, 0, "", "Usage: decklined"},
-		{"version", []string{"--version"}, 0, "decklined 0.4.0", ""},
+		{"version", []string{"--version"}, 0, "decklined 0.5.0", ""},
 		{"default validation", []string{"--check-config"}, 0, "Configuration valid. No listener started.", ""},
 		{"custom validation", []string{"--check-config", "--name", "My PC", "--listen", "[::1]:8765"}, 0, "Configuration valid.", ""},
 		{"wildcard", []string{"--check-config", "--listen", "0.0.0.0:8765"}, 2, "", "invalid configuration"},

@@ -58,8 +58,9 @@ func Start(ctx context.Context, s provision.Store) (func(), error) {
 			return
 		}
 		var q struct {
-			Endpoint  string `json:"endpoint"`
-			SessionID string `json:"sessionId"`
+			Endpoint   string `json:"endpoint"`
+			DirectOnly bool   `json:"directOnly"`
+			SessionID  string `json:"sessionId"`
 		}
 		d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 512))
 		d.DisallowUnknownFields()
@@ -70,7 +71,11 @@ func Start(ctx context.Context, s provision.Store) (func(), error) {
 		switch r.URL.Path {
 		case "/pair":
 			p, e := s.CreatePairing(q.Endpoint, time.Now())
+			if e == nil {
+				p, e = s.RelayPairing(p, q.DirectOnly)
+			}
 			if e != nil {
+				s.CancelPairing(p.SessionID)
 				w.WriteHeader(400)
 				return
 			}

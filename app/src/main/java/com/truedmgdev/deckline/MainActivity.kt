@@ -27,6 +27,9 @@ class MainActivity : AppCompatActivity() {
     private val viewModel: WorkspaceViewModel by viewModels()
     private val connection: ConnectionViewModel by viewModels()
     private var immersive: ImmersiveController? = null
+    private var networkCallback: android.net.ConnectivityManager.NetworkCallback? = null
+    private var networkJob: kotlinx.coroutines.Job? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -67,8 +70,32 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         connection.repository.foreground(true)
+        val manager = getSystemService(android.net.ConnectivityManager::class.java)
+        val callback = object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: android.net.Network) = changed()
+            override fun onLost(network: android.net.Network) = changed()
+            private fun changed() {
+                runOnUiThread {
+                    networkJob?.cancel()
+                    networkJob =
+                        lifecycleScope.launch {
+                            kotlinx.coroutines.delay(750)
+                            connection.repository.networkChanged()
+                        }
+                }
+            }
+        }
+        networkCallback = callback
+        manager.registerDefaultNetworkCallback(callback)
     }
     override fun onStop() {
+        networkJob?.cancel()
+        networkCallback?.let {
+            getSystemService(
+                android.net.ConnectivityManager::class.java
+            ).unregisterNetworkCallback(it)
+        }
+        networkCallback = null
         connection.repository.foreground(false)
         super.onStop()
     }

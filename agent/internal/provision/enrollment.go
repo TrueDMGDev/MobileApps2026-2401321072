@@ -38,6 +38,8 @@ type Pairing struct {
 	SessionID   string     `json:"sessionId"`
 	Secret      string     `json:"secret"`
 	ExpiresAt   int64      `json:"expiresAt"`
+	TLSEndpoint string     `json:"tlsEndpoint,omitempty"`
+	Relay       *PairRelay `json:"relay,omitempty"`
 }
 type Client struct {
 	ID         string `json:"id"`
@@ -156,7 +158,7 @@ func (s Store) CreatePairing(endpoint string, now time.Time) (Pairing, error) {
 		return s.persist(r)
 	})
 	if e == nil {
-		out = Pairing{"deckline-pair", 1, c.ID, c.Name, []Endpoint{{"https://" + u.Host + "/", "Direct", "direct"}}, finger, id, secret, expires}
+		out = Pairing{Protocol: "deckline-pair", Version: 1, AgentID: c.ID, Name: c.Name, Endpoints: []Endpoint{{"https://" + u.Host + "/", "Direct", "direct"}}, Fingerprint: finger, SessionID: id, Secret: secret, ExpiresAt: expires}
 	}
 	return out, e
 }
