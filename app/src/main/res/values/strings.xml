@@ -172,4 +172,27 @@ Only confirm a QR obtained from your own computer. Anyone with an active QR can 
     <string name="mode_relay">Relay only</string>
     <string name="add_relay_qr">Add or verify relay using QR</string>
     <string name="connected_path">%1$s · %2$s · %3$s</string>
+    <string name="choose_action">Choose authorized action</string>
+    <string name="refresh_actions">Refresh actions</string>
+    <string name="actions_empty">No authorized actions. Configure and grant action IDs locally on the computer.</string>
+    <string name="action_available">Available</string>
+    <string name="action_accepted">Accepted</string>
+    <string name="action_pending">Requesting…</string>
+    <string name="action_running">Running</string>
+    <string name="action_completed">Completed</string>
+    <string name="action_launched">Launch requested</string>
+    <string name="action_confirmation">Confirmation required</string>
+    <string name="action_offline">Offline — connect to execute</string>
+    <string name="action_unauthorized">Unauthorized — grant this action locally on the computer</string>
+    <string name="actions_unsupported">Actions unsupported by this agent</string>
+    <string name="action_busy">Busy or rate limited — try later</string>
+    <string name="action_timeout">Execution timed out</string>
+    <string name="action_failed">Execution failed or interrupted</string>
+    <string name="action_unknown">Outcome unknown — no automatic retry</string>
+    <string name="action_unavailable">Action unavailable</string>
+    <string name="action_confirm_message">Execute %1$s on the selected computer?</string>
+    <string name="action_unknown_confirm">The previous outcome is unknown. Executing again may repeat its effects. Execute %1$s again?</string>
+    <string name="execute_action">Execute</string>
+    <string name="actions_wrong_device">Connect the dashboard’s device before discovering actions.</string>
+    <string name="actions_loading">Loading actions…</string>
 </resources>

@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"github.com/TrueDMGDev/MobileApps2026-2401321072/agent/internal/actions"
 	"github.com/TrueDMGDev/MobileApps2026-2401321072/agent/internal/provision"
 	"github.com/TrueDMGDev/MobileApps2026-2401321072/agent/internal/telemetry"
 	"github.com/TrueDMGDev/MobileApps2026-2401321072/relay/broker"
@@ -43,7 +44,14 @@ func testRealAPIRelay(t *testing.T, invite bool) {
 	}
 	settings, _ := store.Load()
 	hub := telemetry.NewHub(telemetry.Snapshot{Type: "telemetry", APIVersion: 1, Timestamp: time.Now(), GPUs: []telemetry.GPU{}})
-	apiServer.Config.Handler = New(ctx, store, hub, Info{ID: settings.ID, Name: settings.Name, APIVersion: 1})
+	handler := New(ctx, store, hub, Info{ID: settings.ID, Name: settings.Name, APIVersion: 1})
+	manager, err := actions.New(ctx, actions.Store{Dir: state}, actions.Linux{}, store.ClientActive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close()
+	handler.Actions = manager
+	apiServer.Config.Handler = handler
 	cert, key, _ := store.TLSFiles()
 	pair, e := tls.LoadX509KeyPair(cert, key)
 	if e != nil {
@@ -161,6 +169,8 @@ func testRealAPIRelay(t *testing.T, invite bool) {
 	if res.StatusCode != 200 {
 		t.Fatal("inner REST")
 	}
+	verifyActionAcrossTransports(t, ctx, store, handler, apiServer.URL, roots, client, issued, legacy)
+
 	ws, _, e := websocket.Dial(ctx, "wss"+strings.TrimPrefix(apiServer.URL, "https")+"/api/v1/telemetry/stream", &websocket.DialOptions{HTTPClient: client, HTTPHeader: http.Header{"Authorization": []string{"Bearer " + issued.Token}}})
 	if e != nil {
 		t.Fatal(e)

@@ -184,6 +184,28 @@ private interface AgentApi {
     fun telemetry(
         @retrofit2.http.Header("Authorization") authorization: String
     ): retrofit2.Call<ResponseBody>
+
+    @Streaming
+    @retrofit2.http.GET("api/v1/actions")
+    fun actions(
+        @retrofit2.http.Header("Authorization") authorization: String
+    ): retrofit2.Call<ResponseBody>
+
+    @Streaming
+    @retrofit2.http.POST("api/v1/actions/{id}/{operation}")
+    fun action(
+        @retrofit2.http.Header("Authorization") authorization: String,
+        @retrofit2.http.Path("id") id: String,
+        @retrofit2.http.Path("operation") operation: String,
+        @retrofit2.http.Body body: okhttp3.RequestBody
+    ): retrofit2.Call<ResponseBody>
+
+    @Streaming
+    @retrofit2.http.GET("api/v1/executions/{id}")
+    fun execution(
+        @retrofit2.http.Header("Authorization") authorization: String,
+        @retrofit2.http.Path("id") id: String
+    ): retrofit2.Call<ResponseBody>
 }
 
 interface DeviceTransport : AutoCloseable {
@@ -196,7 +218,8 @@ class AgentTransport(
     private val device: Device,
     private val credential: Credentials,
     outerTls: javax.net.ssl.SSLContext? = null
-) : DeviceTransport {
+) : DeviceTransport,
+    ActionGateway {
     private val client =
         device.selectedRelay?.let {
             RelayValidation.client(it, credential, outerTls)
@@ -211,94 +234,198 @@ class AgentTransport(
                     it
                 }
             }
+
+    // Retrofit buffers unsuccessful bodies even with @Streaming. Bound them before
+    // they reach Retrofit; success bodies are streamed and bounded in request().
+    private val actionClient = client.newBuilder().addInterceptor { chain ->
+        val response = chain.proceed(chain.request())
+        val path = response.request.url.encodedPath
+        if (!response.isSuccessful &&
+            (path.startsWith("/api/v1/actions") || path.startsWith("/api/v1/executions"))
+        ) {
+            val bytes = response.body?.use { body ->
+                body.byteStream().use { input ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buffer = ByteArray(1025)
+                    while (out.size() < buffer.size) {
+                        val n = input.read(buffer, 0, buffer.size - out.size())
+                        if (n < 0) break
+                        out.write(buffer, 0, n)
+                    }
+                    out.toByteArray().takeIf { it.size <= 1024 } ?: byteArrayOf()
+                }
+            } ?: byteArrayOf()
+            response.newBuilder().body(
+                okhttp3.ResponseBody.Companion.run { bytes.toResponseBody() }
+            ).build()
+        } else {
+            response
+        }
+    }.build()
     private val api = Retrofit.Builder().baseUrl(
         CredentialStore.endpoint(device)
-    ).client(client).build().create(AgentApi::class.java)
-    private suspend fun request(call: retrofit2.Call<ResponseBody>): String =
-        suspendCancellableCoroutine { continuation ->
-            continuation.invokeOnCancellation { call.cancel() }
-            call.enqueue(object : retrofit2.Callback<ResponseBody> {
-                override fun onFailure(call: retrofit2.Call<ResponseBody>, error: Throwable) {
+    ).client(actionClient).build().create(AgentApi::class.java)
+    private suspend fun request(
+        call: retrofit2.Call<ResponseBody>,
+        action: Boolean = false
+    ): String = suspendCancellableCoroutine { continuation ->
+        continuation.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : retrofit2.Callback<ResponseBody> {
+            override fun onFailure(call: retrofit2.Call<ResponseBody>, error: Throwable) {
+                if (continuation.isActive) {
+                    continuation.resumeWithException(
+                        if (action) {
+                            val execution = call.request().url.encodedPath.endsWith("/execute")
+                            ActionFailure(
+                                if (execution) "result_unknown" else "action_unavailable",
+                                execution
+                            )
+                        } else {
+                            TrustedTransport.failure(error)
+                        }
+                    )
+                }
+            }
+            override fun onResponse(
+                call: retrofit2.Call<ResponseBody>,
+                response: retrofit2.Response<ResponseBody>
+            ) {
+                try {
+                    if (action && !response.isSuccessful) {
+                        val error = response.errorBody()?.use { body ->
+                            val bytes = ByteArray(1025)
+                            val count = body.byteStream().use { input ->
+                                var size = 0
+                                while (size < bytes.size) {
+                                    val n = input.read(bytes, size, bytes.size - size)
+                                    if (n < 0) break
+                                    size += n
+                                }
+                                size
+                            }
+                            if (count in
+                                1..1024
+                            ) {
+                                String(bytes, 0, count, Charsets.UTF_8)
+                            } else {
+                                ""
+                            }
+                        }.orEmpty()
+                        throw ActionFailure(ActionCodec.error(error, response.code()))
+                    }
+                    response.errorBody()?.close()
+                    if (!response.isSuccessful) {
+                        throw RemoteFailure(
+                            if (response.code() == 401 ||
+                                response.code() == 403 || response.code() == 429
+                            ) {
+                                FailureKind.AUTHENTICATION
+                            } else if (response.code() ==
+                                404
+                            ) {
+                                FailureKind.INCOMPATIBLE_API
+                            } else {
+                                FailureKind.UNREACHABLE
+                            }
+                        )
+                    }
+                    val text = (
+                        response.body() ?: throw RemoteFailure(
+                            FailureKind.MALFORMED
+                        )
+                        ).use { body ->
+                        val data = body.byteStream().use { input ->
+                            val out = java.io.ByteArrayOutputStream()
+                            val buffer = ByteArray(4096)
+                            while (out.size() <=
+                                65536
+                            ) {
+                                val n = input.read(
+                                    buffer,
+                                    0,
+                                    minOf(
+                                        buffer.size,
+                                        65537 - out.size()
+                                    )
+                                )
+                                if (n <
+                                    0
+                                ) {
+                                    break
+                                }
+                                out.write(buffer, 0, n)
+                            }
+                            out.toByteArray()
+                        }
+                        if (data.size > 65536) throw RemoteFailure(FailureKind.MALFORMED)
+                        try {
+                            Charsets.UTF_8.newDecoder().onMalformedInput(
+                                java.nio.charset.CodingErrorAction.REPORT
+                            ).decode(java.nio.ByteBuffer.wrap(data)).toString()
+                        } catch (
+                            _: java.nio.charset.CharacterCodingException
+                        ) {
+                            throw RemoteFailure(FailureKind.MALFORMED)
+                        }
+                    }
+                    if (continuation.isActive) continuation.resume(text)
+                } catch (
+                    e: Exception
+                ) {
+                    response.body()?.close()
                     if (continuation.isActive) {
                         continuation.resumeWithException(
-                            TrustedTransport.failure(error)
+                            if (e is ActionFailure) e else TrustedTransport.failure(e)
                         )
                     }
                 }
-                override fun onResponse(
-                    call: retrofit2.Call<ResponseBody>,
-                    response: retrofit2.Response<ResponseBody>
-                ) {
-                    try {
-                        response.errorBody()?.close()
-                        if (!response.isSuccessful) {
-                            throw RemoteFailure(
-                                if (response.code() == 401 ||
-                                    response.code() == 403 || response.code() == 429
-                                ) {
-                                    FailureKind.AUTHENTICATION
-                                } else if (response.code() ==
-                                    404
-                                ) {
-                                    FailureKind.INCOMPATIBLE_API
-                                } else {
-                                    FailureKind.UNREACHABLE
-                                }
-                            )
-                        }
-                        val text = (
-                            response.body() ?: throw RemoteFailure(
-                                FailureKind.MALFORMED
-                            )
-                            ).use { body ->
-                            val data = body.byteStream().use { input ->
-                                val out = java.io.ByteArrayOutputStream()
-                                val buffer = ByteArray(4096)
-                                while (out.size() <=
-                                    65536
-                                ) {
-                                    val n = input.read(
-                                        buffer,
-                                        0,
-                                        minOf(
-                                            buffer.size,
-                                            65537 - out.size()
-                                        )
-                                    )
-                                    if (n <
-                                        0
-                                    ) {
-                                        break
-                                    }
-                                    out.write(buffer, 0, n)
-                                }
-                                out.toByteArray()
-                            }
-                            if (data.size > 65536) throw RemoteFailure(FailureKind.MALFORMED)
-                            try {
-                                Charsets.UTF_8.newDecoder().onMalformedInput(
-                                    java.nio.charset.CodingErrorAction.REPORT
-                                ).decode(java.nio.ByteBuffer.wrap(data)).toString()
-                            } catch (
-                                _: java.nio.charset.CharacterCodingException
-                            ) {
-                                throw RemoteFailure(FailureKind.MALFORMED)
-                            }
-                        }
-                        if (continuation.isActive) continuation.resume(text)
-                    } catch (
-                        e: Exception
-                    ) {
-                        response.body()?.close()
-                        if (continuation.isActive) {
-                            continuation.resumeWithException(
-                                TrustedTransport.failure(e)
-                            )
-                        }
-                    }
-                }
-            })
+            }
+        })
+    }
+    override suspend fun actions(): List<AgentAction> =
+        ActionCodec.actions(request(api.actions("Bearer ${credential.token}"), true))
+    private fun actionBody(request: String, confirmation: String?): okhttp3.RequestBody {
+        val value = com.google.gson.JsonObject().apply {
+            addProperty("requestId", request)
+            confirmation?.let { addProperty("confirmation", it) }
         }
+        return okhttp3.RequestBody.Companion.run {
+            value.toString().toRequestBody(
+                okhttp3.MediaType.Companion.run {
+                    "application/json".toMediaType()
+                }
+            )
+        }
+    }
+    override suspend fun confirmation(id: String, request: String): String =
+        ActionCodec.confirmation(
+            this.request(
+                api.action(
+                    "Bearer ${credential.token}",
+                    id,
+                    "confirmations",
+                    actionBody(request, null)
+                ),
+                true
+            )
+        )
+    override suspend fun execute(
+        id: String,
+        request: String,
+        confirmation: String?
+    ): ActionExecution = ActionCodec.execution(
+        this.request(
+            api.action(
+                "Bearer ${credential.token}",
+                id,
+                "execute",
+                actionBody(request, confirmation)
+            ),
+            true
+        )
+    )
+    override suspend fun execution(id: String): ActionExecution =
+        ActionCodec.execution(request(api.execution("Bearer ${credential.token}", id), true))
     override suspend fun info(): AgentInfo =
         ApiCodec.info(request(api.info("Bearer ${credential.token}")))
     override suspend fun sample(): Telemetry =

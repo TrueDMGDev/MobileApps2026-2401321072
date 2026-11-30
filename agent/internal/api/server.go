@@ -1,4 +1,4 @@
-// Package api exposes only authenticated, read-only API v1 operations.
+// Package api exposes authenticated API v1 telemetry and locally authorized actions.
 package api
 
 import (
@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/TrueDMGDev/MobileApps2026-2401321072/agent/internal/actions"
 	"github.com/TrueDMGDev/MobileApps2026-2401321072/agent/internal/provision"
 	"github.com/TrueDMGDev/MobileApps2026-2401321072/agent/internal/telemetry"
 	"github.com/coder/websocket"
@@ -37,6 +38,7 @@ type failure struct {
 type Server struct {
 	OnListening func(string)
 
+	Actions  *actions.Manager
 	Store    provision.Store
 	Hub      *telemetry.Hub
 	Info     Info
@@ -112,6 +114,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Header.Get("Origin") != "" {
 		errorJSON(w, 403, "origin_not_allowed")
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/actions") || strings.HasPrefix(r.URL.Path, "/api/v1/executions") {
+		s.actionRequest(w, r, token)
 		return
 	}
 	if r.Method != http.MethodGet {

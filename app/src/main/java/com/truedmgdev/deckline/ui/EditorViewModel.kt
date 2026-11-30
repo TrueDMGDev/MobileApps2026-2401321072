@@ -98,6 +98,10 @@ class EditorViewModel @Inject constructor(
             }
         }
     }
+    suspend fun widgetDeviceId(): String? {
+        val parent = draft.value?.parentId ?: return null
+        return repository.workspace.first().dashboards.firstOrNull { it.id == parent }?.deviceId
+    }
     fun update(value: EditorDraft) {
         handle["draft"] = value
     }

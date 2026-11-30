@@ -17,13 +17,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/TrueDMGDev/MobileApps2026-2401321072/agent/internal/actions"
 	"github.com/TrueDMGDev/MobileApps2026-2401321072/agent/internal/api"
 	"github.com/TrueDMGDev/MobileApps2026-2401321072/agent/internal/config"
 	"github.com/TrueDMGDev/MobileApps2026-2401321072/agent/internal/provision"
 	"github.com/TrueDMGDev/MobileApps2026-2401321072/agent/internal/telemetry"
 )
 
-const version = "0.5.1"
+const version = "0.6.0"
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 func run(args []string, stdout, stderr io.Writer) int {
@@ -37,6 +38,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return doctorCommand(args[1:], stdout, stderr)
 		case "relay":
 			return relayCommand(args[1:], stdout, stderr)
+		case "actions":
+			return actionCommand(args[1:], os.Stdin, stdout, stderr)
 		case "clients":
 			return clients(args[1:], stdout, stderr)
 		case "configure", "pair", "init", "serve", "fingerprint", "rotate-token", "revoke-token":
@@ -51,7 +54,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	f.StringVar(&cfg.Name, "name", cfg.Name, "agent display name")
 	f.StringVar(&cfg.ListenAddress, "listen", cfg.ListenAddress, "specific numeric IP:port; never wildcard")
 	f.Usage = func() {
-		fmt.Fprintln(f.Output(), "Usage: decklined [--help | --version | --check-config [--name NAME] [--listen IP:PORT]]\nCommands: setup, config show/get/set/validate, doctor, relay connect/disconnect/reconnect/status/configure, init, configure, serve, pair, clients list, clients revoke CLIENT_ID, fingerprint, rotate-token, revoke-token\nRead-only telemetry over authenticated HTTPS/WSS; no actions or media controls.")
+		fmt.Fprintln(f.Output(), "Usage: decklined [--help | --version | --check-config [--name NAME] [--listen IP:PORT]]\nCommands: setup, config show/get/set/validate, doctor, relay connect/disconnect/reconnect/status/configure, init, configure, serve, pair, clients list/revoke/permissions/grant/revoke-permission, actions list/discover/add/show/edit/enable/disable/remove, fingerprint, rotate-token, revoke-token\nAuthenticated telemetry and explicit per-client action capabilities; no media controls.")
 		f.PrintDefaults()
 	}
 	if len(args) == 0 {
@@ -208,7 +211,7 @@ func command(name string, args []string, stdout, stderr io.Writer) int {
 		sample := provider.Sample(ctx, time.Now())
 		hub := telemetry.NewHub(sample)
 		go hub.Collect(ctx, provider)
-		info := api.Info{ID: settings.ID, Name: settings.Name, Version: version, APIVersion: 1, OS: "linux", CPUModel: provider.CPUModel(), Capabilities: []string{"telemetry", "telemetry.stream"}, GPUs: sample.GPUs, NetworkInterface: sample.NetworkInterface}
+		info := api.Info{ID: settings.ID, Name: settings.Name, Version: version, APIVersion: 1, OS: "linux", CPUModel: provider.CPUModel(), Capabilities: []string{"telemetry", "telemetry.stream", "actions.v1"}, GPUs: sample.GPUs, NetworkInterface: sample.NetworkInterface}
 		server := api.New(ctx, store, hub, info)
 		var relayState atomic.Value
 		relayState.Store("not configured")
@@ -217,10 +220,16 @@ func command(name string, args []string, stdout, stderr io.Writer) int {
 			return fail(e)
 		}
 		defer stopControl()
+		manager, err := actions.New(ctx, actions.Store{Dir: store.Dir}, actions.Linux{}, store.ClientActive)
+		if err != nil {
+			return fail(err)
+		}
+		defer manager.Close()
+		server.Actions = manager
 		finger, _ := store.Fingerprint()
 		fmt.Fprintln(stdout, "decklined", version, "HTTPS/WSS", settings.Listen)
 		fmt.Fprintln(stdout, "Certificate SHA-256:", finger)
-		fmt.Fprintln(stdout, "Regular-user read-only telemetry. No credentials are logged.")
+		fmt.Fprintln(stdout, "Regular-user telemetry and locally authorized actions. No credentials are logged.")
 		groupCtx, stopAll := context.WithCancel(ctx)
 		defer stopAll()
 		server.Context = groupCtx
@@ -280,8 +289,11 @@ func command(name string, args []string, stdout, stderr io.Writer) int {
 }
 
 func clients(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && (args[0] == "permissions" || args[0] == "grant" || args[0] == "revoke-permission") {
+		return actionPermissions(args, stdout, stderr)
+	}
 	if len(args) < 1 {
-		fmt.Fprintln(stderr, "Usage: clients list [--state-dir DIR] | clients revoke CLIENT_ID [--state-dir DIR]")
+		fmt.Fprintln(stderr, "Usage: clients list | revoke CLIENT_ID | permissions | grant | revoke-permission [--state-dir DIR]; permission commands use --client ID --action ID")
 		return 2
 	}
 	op := args[0]
@@ -322,7 +334,10 @@ func clients(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, e)
 			return 2
 		}
-		fmt.Fprintln(stdout, "Client revoked; its streams close within about one second.")
+		if err := (actions.Store{Dir: store.Dir}).Change(func(r *actions.Registry) error { delete(r.Grants, id); return nil }); err != nil {
+			fmt.Fprintln(stderr, "Client revoked; stale action permission metadata could not be cleaned. Access remains revoked.")
+		}
+		fmt.Fprintln(stdout, "Client revoked; its streams and managed actions stop within about one second.")
 		return 0
 	default:
 		fmt.Fprintln(stderr, "unknown clients operation")

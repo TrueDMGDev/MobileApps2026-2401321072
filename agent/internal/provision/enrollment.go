@@ -263,3 +263,36 @@ func configured(c Settings, address string) bool {
 	}
 	return false
 }
+
+// ClientIdentity resolves only independently enrolled tokens. Legacy telemetry
+// credentials deliberately have no execution principal and acquire no grants.
+func (s Store) ClientIdentity(token string) string {
+	if len(token) != 43 {
+		return ""
+	}
+	id := ""
+	e := s.locked(func(r *registry) error {
+		for _, c := range r.Clients {
+			if matches(token, c.Hash) {
+				id = c.ID
+			}
+		}
+		return nil
+	})
+	if e != nil {
+		return ""
+	}
+	return id
+}
+func (s Store) ClientActive(id string) bool {
+	clients, e := s.Clients()
+	if e != nil {
+		return false
+	}
+	for _, c := range clients {
+		if c.ID == id {
+			return true
+		}
+	}
+	return false
+}

@@ -1,4 +1,4 @@
-# Deckline 0.5.1 onboarding and CLI
+# Deckline 0.6.0 onboarding and CLI
 
 The relay is optional. A regular Linux desktop user can configure and run an agent
 without internet, an account, SSH or a relay. Nothing installs a service or changes
@@ -211,3 +211,13 @@ redemption with a process-scoped test CA, verifies authenticated outbound WSS an
 live doctor, then stops the processes. Ordinary regression tests also exercise
 inner TLS enrollment, REST/WSS, independent revocation and continued direct access.
 This is loopback acceptance, not proof of public NPM connectivity or mobile-data pairing.
+
+## Locally authorize action widgets (M3.3)
+
+Pairing grants telemetry, not action execution. After ordinary enrollment, use
+`clients list` to identify the phone's independent public ID, configure an action
+with `actions add`, inspect and `actions enable --id ID`, then explicitly
+`clients grant --client CLIENT_ID --action ID`. Android can refresh and choose that
+stable action ID without re-pairing. No automatic grants or production actions are
+created during upgrade. See [ACTIONS.md](ACTIONS.md) for the complete CLI, supported
+backends, confirmation/revocation semantics and manual acceptance steps.

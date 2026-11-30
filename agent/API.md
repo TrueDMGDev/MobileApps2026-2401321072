@@ -1,7 +1,8 @@
-# Deckline API v1 (M3.1)
+# Deckline API v1 (through M3.3)
 
-Read-only telemetry and locally authorized short-lived enrollment are implemented.
-There is no action, media, shell, discovery or configuration-write endpoint. API version is the integer `1`;
+Telemetry, locally authorized short-lived enrollment and explicitly granted actions
+are implemented. There is no media, remote shell or configuration-write endpoint.
+API version is the integer `1`;
 clients reject other versions and ignore additive unknown fields.
 
 Telemetry requests require HTTPS and `Authorization: Bearer <token>`. WSS sends the
@@ -15,7 +16,7 @@ Authentication attempts are limited per actual remote IP (five failures / 30 sec
 ## Endpoints
 
 - `GET /api/v1/info`: `id` (stable random agent ID), `name`, `version`, `apiVersion`,
-  `os`, `cpuModel`, `capabilities` (currently `telemetry`, `telemetry.stream`), `gpus`,
+  `os`, `cpuModel`, `capabilities` (`telemetry`, `telemetry.stream`, `actions.v1` in agent 0.6.0), `gpus`,
   and optional `networkInterface`. GPU inventory represents startup discovery;
   current availability is authoritative in each telemetry snapshot.
 - `GET /api/v1/telemetry`: latest shared snapshot.
@@ -191,3 +192,76 @@ Version 1 and 2 records are read with their original AAD and are not silently re
 A failed read retains encrypted bytes for recovery while denying authentication; explicit Unpair,
 profile deletion or primary endpoint changes still erase only the corresponding local credential.
 No tokens or admissions enter Room/DataStore, logs, URLs or backups.
+
+## M3.3 actions capability (agent 0.6.0)
+
+`actions.v1` is additive to API v1. Old clients keep existing telemetry/enrollment;
+Android checks the capability before making action requests. The relay stays at
+protocol 1 and is not an application authorization authority. HTTPS/WSS trust,
+Origin rejection, authentication and no-store rules apply on direct and relay paths.
+Only independently enrolled clients with explicit **local** exact-ID grants qualify;
+legacy telemetry tokens receive 403. The same principal/grant is checked on every
+execution/status request and on idempotent duplicates. No automatic inherited grants.
+
+| Method/path | Request/result |
+|---|---|
+| GET `/api/v1/actions` | `{"actions":[metadata...]}` containing granted actions only; no grants → 403 |
+| GET `/api/v1/actions/{id}` | One granted metadata record; absent resource → 404 |
+| POST `/api/v1/actions/{id}/confirmations` | `{"requestId":"UUID"}` → 201 `{token,expiresAt}` |
+| POST `/api/v1/actions/{id}/execute` | `{"requestId":"UUID","confirmation":"optional token"}` → 202 execution |
+| GET `/api/v1/executions/{id}` | 200 execution owned by that principal with a current grant |
+
+Metadata fields: `id`, `name`, `description`, `type`, optional `icon`, `enabled`,
+`confirmation`, `availability`, `timeoutSeconds`. IDs use 1–64 ASCII alphanumeric,
+dot, underscore or hyphen (definitions reject `.` and `..`). Types are `command`,
+`application`, `url`, `shortcut`, `system`. At most 64 actions. Availability is
+`available`, `disabled`, or a bounded backend diagnostic such as
+`executable_unavailable`, `application_unavailable`, `graphical_session_unavailable`,
+`shortcut_backend_unavailable`, `session_backend_unavailable`,
+`system_authorization_unavailable`, `privileged_agent_unsupported`,
+`invalid_configuration`, `backend_unavailable`. Only `available` enables execution.
+No command path, arguments, configured URL/key chord/system operation, environment,
+stdout/stderr, token hashes or internal errors appear in discovery or results.
+
+An execution has `id`, `requestId`, `actionId`, `state`, optional sanitized `code`,
+`createdAt`, `updatedAt` (Unix milliseconds). Accepted/running are nonterminal;
+completed, launched, failed, timed_out, canceled, unknown are terminal. Launched
+means a desktop/session helper accepted a request, not that a detached application
+finished. Codes are empty or `permission_revoked`, `execution_timeout`,
+`execution_interrupted`, `execution_failed`, `agent_restarted`. A successful HTTP
+response is not proof of completed execution; poll by execution ID without resending.
+
+POST requires JSON with optional UTF-8 charset, at most 1024 bytes; unknown/duplicate
+keys, trailing JSON, malformed canonical lowercase UUID, encoded paths, query strings
+and remote command/argument fields fail. GET bodies must be empty. Confirmation
+has 32 random bytes (43 base64url characters), expires after 30 seconds and binds
+client/action/request. Non-required confirmation requests fail; mismatched/expired/
+consumed challenges cannot start a new execution. Already accepted duplicates return
+the original execution without requiring a fresh token. There is no remote mutation
+or explicit cancellation endpoint in this version; policy/lifecycle cancellation is
+managed by the agent.
+
+Errors: 400 `invalid_request`; 403 `action_unauthorized`; 404 `execution_unknown`
+or unavailable metadata; 409 `action_disabled`, `confirmation_required`,
+`confirmation_not_required`, `request_conflict`; 429 `action_busy` or `action_limited`;
+503 `action_unavailable`. Existing 401, 405 and unsupported-route behavior remains.
+A missing action manager/older agent returns unsupported/not-found. Messages are
+sanitized. Authentication is checked before dispatch.
+
+4 global / 1 per-client running actions, 60 global / 10 per-client new challenges
+and executions per minute, 64 challenges and 256 retained executions. A sensitive
+action consumes a challenge and an execution budget unit. Deduplication is scoped
+to authenticated client+request UUID, with action mismatch rejected, retained for
+10 minutes and persisted before launch. Full history rejects instead of evicting
+unexpired results. Restart marks accepted/running unknown and never replays. This
+is not an exactly-once guarantee beyond retention or across arbitrary crashes.
+Android sends one execution POST on its captured authenticated transport, never
+falls back/retries after ambiguity, and has no offline command queue. A failed
+status read after acceptance is unknown; explicit subsequent activation warns.
+
+The existing private state gains `actions.json`, `executions.json` and `actions.lock`
+(0700 directory/0600 files). Registry and history use strict versioned bounded JSON,
+private locking, atomic rename and fsync. No identity/client/credential migration is
+required. Revocation/disable/delete checks interrupt managed commands approximately
+every 250 ms; detached effects cannot be rolled back. See [ACTIONS.md](ACTIONS.md)
+for the full threat model, backend limitations and local authorization workflow.

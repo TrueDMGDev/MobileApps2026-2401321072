@@ -301,6 +301,7 @@ class TelemetryTest {
         runCurrent()
         assertEquals(listOf(null, relay), opened.map { it.selectedRelay })
         assertEquals("Relay", session.state.value.connectionPath)
+        assertNull(session.actionContext()) // No telemetry yet: execution must remain unavailable.
         session.networkChanged()
         runCurrent()
         val count = opened.size
@@ -375,6 +376,11 @@ class TelemetryTest {
             assertEquals(ConnectionStatus.CONNECTED, session.state.value.status)
             assertNotNull(session.state.value.sample)
             assertFalse(session.state.value.stale)
+            val actionContext = requireNotNull(session.actionContext())
+            assertEquals(device.id, actionContext.credentialDevice.id)
+            assertEquals(device.host, actionContext.credentialDevice.host)
+            assertEquals(device.port, actionContext.credentialDevice.port)
+            assertEquals(path == "Relay", actionContext.device.selectedRelay != null)
         }
         session.connect(device)
         runCurrent()

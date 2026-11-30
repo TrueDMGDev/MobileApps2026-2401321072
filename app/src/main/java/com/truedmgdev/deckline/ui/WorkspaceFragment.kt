@@ -19,14 +19,25 @@ import kotlinx.coroutines.launch
 
 abstract class WorkspaceFragment(private val actionsOnly: Boolean) :
     Fragment(R.layout.fragment_workspace) {
+    private val actions: ActionViewModel by activityViewModels()
+    private var actionConfirmation: androidx.appcompat.app.AlertDialog? = null
     private val connection: ConnectionViewModel by activityViewModels()
     private val viewModel: WorkspaceViewModel by activityViewModels()
+    override fun onDestroyView() {
+        actionConfirmation?.dismiss()
+        actionConfirmation = null
+        super.onDestroyView()
+    }
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         val b = FragmentWorkspaceBinding.bind(view)
         b.screenTitle.setText(if (actionsOnly) R.string.deck else R.string.dashboard)
         ViewCompat.setAccessibilityHeading(b.screenTitle, true)
         val adapter = WidgetAdapter { widget, action ->
             when (action) {
+                RecordAction.SELECT -> (widget.config as? WidgetConfig.Action)?.let {
+                    actions.activate(it.actionId)
+                }
+
                 RecordAction.EDIT -> EditorDialog.create(
                     "widget",
                     widget.id
@@ -104,6 +115,10 @@ abstract class WorkspaceFragment(private val actionsOnly: Boolean) :
         }
         b.manageDashboards.setOnClickListener {
             androidx.appcompat.widget.PopupMenu(requireContext(), b.manageDashboards).apply {
+                menu.add(R.string.refresh_actions).setOnMenuItemClickListener {
+                    actions.refresh()
+                    true
+                }
                 menu.add(R.string.manage_dashboards).setOnMenuItemClickListener {
                     DashboardsDialog().show(parentFragmentManager, "dashboards")
                     true
@@ -120,6 +135,40 @@ abstract class WorkspaceFragment(private val actionsOnly: Boolean) :
         b.retry.setOnClickListener { viewModel.retry() }
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    actions.repository.state.collect { state ->
+                        adapter.actions = state
+                        val prompt = state.prompt
+                        if (prompt != null && actionConfirmation == null) {
+                            actionConfirmation = MaterialAlertDialogBuilder(requireContext())
+                                .setTitle(R.string.action_confirmation)
+                                .setMessage(
+                                    getString(
+                                        if (prompt.uncertain) {
+                                            R.string.action_unknown_confirm
+                                        } else {
+                                            R.string.action_confirm_message
+                                        },
+                                        prompt.action.name
+                                    )
+                                )
+                                .setNegativeButton(R.string.cancel) { _, _ ->
+                                    actions.repository.cancelConfirmation()
+                                }
+                                .setPositiveButton(R.string.execute_action) { _, _ ->
+                                    actions.confirm()
+                                }
+                                .create().apply {
+                                    setOnCancelListener { actions.repository.cancelConfirmation() }
+                                    setOnDismissListener { actionConfirmation = null }
+                                    show()
+                                }
+                        } else if (prompt == null) {
+                            actionConfirmation?.dismiss()
+                            actionConfirmation = null
+                        }
+                    }
+                }
                 launch {
                     connection.repository.state.collect { state ->
                         adapter.telemetry = state

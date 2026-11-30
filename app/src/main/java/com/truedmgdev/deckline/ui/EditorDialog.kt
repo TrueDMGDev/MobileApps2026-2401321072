@@ -6,6 +6,7 @@ import android.widget.ArrayAdapter
 import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
 import androidx.fragment.app.DialogFragment
+import androidx.fragment.app.activityViewModels
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -25,6 +26,7 @@ class EditorDialog : DialogFragment() {
     private val viewModel: EditorViewModel by viewModels()
     private var binding: DialogEditorBinding? = null
     private var rendering = false
+    private val actions: ActionViewModel by activityViewModels()
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         val b = DialogEditorBinding.inflate(layoutInflater)
         binding = b
@@ -61,6 +63,50 @@ class EditorDialog : DialogFragment() {
         choice(b.inputSize, R.array.sizes) { d, n -> d.copy(fullWidth = n == 1) }
         b.showVolume.setOnCheckedChangeListener { _, checked ->
             update { it.copy(volume = checked) }
+        }
+        b.chooseAction.setOnClickListener {
+            lifecycleScope.launch {
+                val device = viewModel.widgetDeviceId()
+                b.chooseAction.isEnabled = false
+                b.chooseAction.setText(R.string.actions_loading)
+                try {
+                    actions.repository.refresh()
+                } finally {
+                    if (binding === b) {
+                        b.chooseAction.isEnabled = true
+                        b.chooseAction.setText(R.string.choose_action)
+                    }
+                }
+                val state = actions.repository.state.value
+                if (binding == null) return@launch
+                if (device == null || state.deviceId != device) {
+                    MaterialAlertDialogBuilder(
+                        requireContext()
+                    ).setMessage(
+                        R.string.actions_wrong_device
+                    ).setPositiveButton(android.R.string.ok, null).show()
+                } else if (state.error != null || state.catalog.isEmpty()) {
+                    MaterialAlertDialogBuilder(
+                        requireContext()
+                    ).setMessage(
+                        state.error?.let(::actionLabel) ?: R.string.actions_empty
+                    ).setPositiveButton(android.R.string.ok, null).show()
+                } else {
+                    val options = state.catalog
+                    MaterialAlertDialogBuilder(requireContext()).setTitle(R.string.choose_action)
+                        .setItems(options.map { it.name }.toTypedArray()) { _, index ->
+                            val selected = options[index]
+                            update {
+                                it.copy(
+                                    reference = selected.id,
+                                    title = it.title.ifBlank {
+                                        selected.name
+                                    }
+                                )
+                            }
+                        }.show()
+                }
+            }
         }
         val kind = requireArguments().getString("kind")
         val label =
@@ -185,6 +231,7 @@ class EditorDialog : DialogFragment() {
         b.presentationLayout.isVisible =
             widget && d.category == 0
         b.gpuLayout.isVisible = widget && d.category == 0 && d.metric in listOf(2, 3, 5)
+        b.chooseAction.isVisible = widget && d.category == 1
         b.iconLayout.isVisible = widget && d.category == 1
         b.accentLayout.isVisible =
             widget && d.category == 1
