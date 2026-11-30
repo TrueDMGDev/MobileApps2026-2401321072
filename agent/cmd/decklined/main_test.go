@@ -16,10 +16,10 @@ func TestRun(t *testing.T) {
 		output      string
 		errorOutput string
 	}{
-		{"no args", nil, 0, "Read-only telemetry over authenticated HTTPS/WSS", ""},
+		{"no args", nil, 0, "Authenticated telemetry and explicit per-client action capabilities", ""},
 		{"help", []string{"--help"}, 0, "", "Usage: decklined"},
 		{"short help", []string{"-h"}, 0, "", "Usage: decklined"},
-		{"version", []string{"--version"}, 0, "decklined 0.5.1", ""},
+		{"version", []string{"--version"}, 0, "decklined 0.6.0", ""},
 		{"default validation", []string{"--check-config"}, 0, "Configuration valid. No listener started.", ""},
 		{"custom validation", []string{"--check-config", "--name", "My PC", "--listen", "[::1]:8765"}, 0, "Configuration valid.", ""},
 		{"wildcard", []string{"--check-config", "--listen", "0.0.0.0:8765"}, 2, "", "invalid configuration"},

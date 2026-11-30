@@ -125,6 +125,21 @@ open class ConnectionSession(
     private val mutable = MutableStateFlow(ConnectionState())
     val state = mutable.asStateFlow()
     private var selected: Device? = null
+    private var actionTarget: Device? = null
+
+    @Synchronized fun actionContext(): ActionContext? = actionTarget?.takeIf {
+        foreground && desired &&
+            mutable.value.status == ConnectionStatus.CONNECTED &&
+            !mutable.value.stale
+    }
+        ?.let {
+            ActionContext(
+                it,
+                generation,
+                mutable.value.info?.capabilities.orEmpty().toSet(),
+                requireNotNull(selected)
+            )
+        }
     private var desired = false
     private var foreground = false
     private var session: Job? = null
@@ -272,6 +287,7 @@ open class ConnectionSession(
         pendingNetwork = null
     }
     private fun stop() {
+        actionTarget = null
         generation++
         session?.cancel()
         session = null
@@ -352,6 +368,13 @@ open class ConnectionSession(
                         update(current) { it.copy(status = ConnectionStatus.AUTHENTICATING) }
                         val info = requireNotNull(verifiedInfo)
                         authenticated(active, credential, info)
+                        synchronized(this@ConnectionSession) {
+                            if (current ==
+                                generation
+                            ) {
+                                actionTarget = active
+                            }
+                        }
                         update(current) {
                             it.copy(
                                 status = ConnectionStatus.CONNECTED,

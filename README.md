@@ -3,13 +3,14 @@
 ## Идея
 
 Deckline е Android приложение за персонализируеми панели за Linux компютри.
-Текущият етап **M3.2.1 (0.5.1, versionCode 6)** усъвършенства secure onboarding,
-configuration и invitation-based relay registration върху M3.2 remote connectivity,
+Текущият етап **M3.3 (0.6.0, versionCode 7)** добавя локално разрешени действия
+и Android action widgets върху secure onboarding и M3.2 remote connectivity,
 като запазва QR сдвояването с краткоживеещ
 еднократен enrollment secret, отделни client credentials, множество устройства
 и проверени direct endpoints. Запазени са ръчната TLS връзка и реалните
 CPU/RAM/GPU/VRAM/мрежови показатели от M2. Локалното редактиране
-остава достъпно офлайн. Командите и управлението на мултимедия остават неактивни.
+остава достъпно офлайн. Action widgets изпълняват само конкретни локално разрешени action IDs.
+Мултимедийните контроли остават за M3.4.
 
 ## Как работи
 
@@ -83,7 +84,8 @@ Android 17 изисква local network permission за direct LAN връзка.
 2. Dashboard → More → Dashboards → Add dashboard. Създайте едно или повече табла за
    текущото устройство. Оттам можете да ги избирате, преименувате и подреждате.
 3. Add widget → изберете Metric, Action или Media и настройте свойствата.
-   Action reference е ID от бъдещата allowlist на агента, не shell команда.
+   При Action изберете Choose authorized action от свързания агент след локален grant.
+   Запазва се stable action ID; label/icon/accent/size се редактират локално.
 4. Edit layout включва бутони Edit/Delete/Move up/Move down. Done връща нормалния
    преглед. Dashboard показва всички категории, Deck — само действията.
 5. Избирайте устройство и табло директно от бутоните над решетката. Изборът се
@@ -123,7 +125,7 @@ endpoints се добавят/проверяват с QR и могат да се
 [ръчни LXC/NPM стъпки](relay/packaging/MANUAL-LXC.md). Използвайте собствен HTTPS
 relay origin. Public authenticated WSS и genuine mobile-data acceptance не следват от локалните
 TLS fixture тестове и изискват отделна проверка. Няма автоматична инсталация или промени
-по DNS, VPN, firewall, router, Proxmox или NPM. M3.3 действия/media не са реализирани.
+по DNS, VPN, firewall, router, Proxmox или NPM. M3.3 действията използват същия pinned TLS канал; media остава за M3.4.
 
 ## M3.1: сдвояване, endpoints и граници
 
@@ -249,3 +251,19 @@ See the [complete CLI and onboarding guide](agent/ONBOARDING.md),
 [manual existing-relay upgrade](relay/packaging/UPGRADE.md). Public authenticated
 relay connectivity and genuine mobile-data pairing remain separate acceptance gates.
 No public deployment is performed by development commands.
+
+## M3.3: programmable action widgets
+
+Agent 0.6.0 advertises `actions.v1`. Local CLI definitions and exact per-client grants
+are required; telemetry access alone never permits execution. Supports local argv
+commands, GIO applications/URLs, session-dependent system actions and X11 shortcuts
+(Wayland shortcuts are unavailable). Sensitive power actions start disabled and
+require server-bound confirmation. Android preserves stable widget IDs and reports
+execution/unknown/offline states without automatic retries or transport replay.
+Room remains schema 3; identities, credentials and preferences are retained.
+Android 0.6.0 keeps monitoring with agent 0.5.1 and labels actions unsupported.
+
+See [action CLI, permission model, limits and manual upgrade](agent/ACTIONS.md)
+and [API contracts](agent/API.md#m33-actions-capability-agent-060).
+Controlled acceptance uses temporary marker scripts and isolated relay fixtures;
+no action was executed on the owner's desktop and no public relay was upgraded.

@@ -15,8 +15,8 @@ android {
         applicationId = "com.truedmgdev.deckline"
         minSdk = 24
         targetSdk = 37
-        versionCode = 6
-        versionName = "0.5.1"
+        versionCode = 7
+        versionName = "0.6.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Human pairing must be invoked explicitly with adb, outside unattended test runs.

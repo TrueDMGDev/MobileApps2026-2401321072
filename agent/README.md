@@ -1,6 +1,6 @@
 # decklined
 
-Regular-user Linux telemetry agent, version 0.5.1. Build from this directory:
+Regular-user Linux telemetry and locally authorized action agent, version 0.6.0. Build from this directory:
 
 ```sh
 go build -o ./bin/decklined ./cmd/decklined
@@ -156,3 +156,13 @@ The relay cannot terminate agent TLS or issue operational client credentials. `p
 retains QR v1 compatibility. [Protocol and limits](../relay/PROTOCOL.md) and [manual LXC/NPM
 instructions](../relay/packaging/MANUAL-LXC.md) distinguish implementation from public deployment.
 Build agent and relay from the same checkout because agent/go.mod uses a local module replace.
+
+## M3.3 actions
+
+[Action management and security](ACTIONS.md) documents local definitions, independent
+client grants, Linux backend support, resource limits and manual upgrade. New actions
+start disabled; existing clients retain telemetry without action permission. Use
+`actions add/list/discover/show/edit/enable/disable/remove` and
+`clients permissions/grant/revoke-permission`. Policy changes apply live under a
+private file lock. No remote action-management or shell API is exposed. The existing
+relay 0.5.1 protocol remains compatible and needs no upgrade for action transport.
