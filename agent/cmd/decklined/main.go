@@ -20,11 +20,12 @@ import (
 	"github.com/TrueDMGDev/MobileApps2026-2401321072/agent/internal/actions"
 	"github.com/TrueDMGDev/MobileApps2026-2401321072/agent/internal/api"
 	"github.com/TrueDMGDev/MobileApps2026-2401321072/agent/internal/config"
+	"github.com/TrueDMGDev/MobileApps2026-2401321072/agent/internal/controls"
 	"github.com/TrueDMGDev/MobileApps2026-2401321072/agent/internal/provision"
 	"github.com/TrueDMGDev/MobileApps2026-2401321072/agent/internal/telemetry"
 )
 
-const version = "0.6.0"
+const version = "0.7.0"
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 func run(args []string, stdout, stderr io.Writer) int {
@@ -38,6 +39,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return doctorCommand(args[1:], stdout, stderr)
 		case "relay":
 			return relayCommand(args[1:], stdout, stderr)
+		case "media", "audio":
+			return controlsCommand(args[0], args[1:], stdout, stderr)
 		case "actions":
 			return actionCommand(args[1:], os.Stdin, stdout, stderr)
 		case "clients":
@@ -54,7 +57,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	f.StringVar(&cfg.Name, "name", cfg.Name, "agent display name")
 	f.StringVar(&cfg.ListenAddress, "listen", cfg.ListenAddress, "specific numeric IP:port; never wildcard")
 	f.Usage = func() {
-		fmt.Fprintln(f.Output(), "Usage: decklined [--help | --version | --check-config [--name NAME] [--listen IP:PORT]]\nCommands: setup, config show/get/set/validate, doctor, relay connect/disconnect/reconnect/status/configure, init, configure, serve, pair, clients list/revoke/permissions/grant/revoke-permission, actions list/discover/add/show/edit/enable/disable/remove, fingerprint, rotate-token, revoke-token\nAuthenticated telemetry and explicit per-client action capabilities; no media controls.")
+		fmt.Fprintln(f.Output(), "Usage: decklined [--help | --version | --check-config [--name NAME] [--listen IP:PORT]]\nCommands: setup, config show/get/set/validate, doctor, relay connect/disconnect/reconnect/status/configure, init, configure, serve, pair, clients list/revoke/permissions/grant/revoke-permission, actions list/discover/add/show/edit/enable/disable/remove, media list, audio list, fingerprint, rotate-token, revoke-token\nAuthenticated telemetry, actions, media and audio with explicit local client grants.")
 		f.PrintDefaults()
 	}
 	if len(args) == 0 {
@@ -211,7 +214,7 @@ func command(name string, args []string, stdout, stderr io.Writer) int {
 		sample := provider.Sample(ctx, time.Now())
 		hub := telemetry.NewHub(sample)
 		go hub.Collect(ctx, provider)
-		info := api.Info{ID: settings.ID, Name: settings.Name, Version: version, APIVersion: 1, OS: "linux", CPUModel: provider.CPUModel(), Capabilities: []string{"telemetry", "telemetry.stream", "actions.v1"}, GPUs: sample.GPUs, NetworkInterface: sample.NetworkInterface}
+		info := api.Info{ID: settings.ID, Name: settings.Name, Version: version, APIVersion: 1, OS: "linux", CPUModel: provider.CPUModel(), Capabilities: []string{"telemetry", "telemetry.stream", "actions.v1", "media.v1", "audio.v1"}, GPUs: sample.GPUs, NetworkInterface: sample.NetworkInterface}
 		server := api.New(ctx, store, hub, info)
 		var relayState atomic.Value
 		relayState.Store("not configured")
@@ -226,6 +229,12 @@ func command(name string, args []string, stdout, stderr io.Writer) int {
 		}
 		defer manager.Close()
 		server.Actions = manager
+		controlService, err := controls.New(actions.Store{Dir: store.Dir}, &controls.MPRIS{}, controls.NewPulse(), store.ClientActive)
+		if err != nil {
+			return fail(err)
+		}
+		defer controlService.Close()
+		server.Controls = controlService
 		finger, _ := store.Fingerprint()
 		fmt.Fprintln(stdout, "decklined", version, "HTTPS/WSS", settings.Listen)
 		fmt.Fprintln(stdout, "Certificate SHA-256:", finger)
@@ -293,7 +302,7 @@ func clients(args []string, stdout, stderr io.Writer) int {
 		return actionPermissions(args, stdout, stderr)
 	}
 	if len(args) < 1 {
-		fmt.Fprintln(stderr, "Usage: clients list | revoke CLIENT_ID | permissions | grant | revoke-permission [--state-dir DIR]; permission commands use --client ID --action ID")
+		fmt.Fprintln(stderr, "Usage: clients list | revoke CLIENT_ID | permissions | grant | revoke-permission [--state-dir DIR]; permission commands use --client ID with --action ID or --permission PERM --target ID|*")
 		return 2
 	}
 	op := args[0]
@@ -336,6 +345,9 @@ func clients(args []string, stdout, stderr io.Writer) int {
 		}
 		if err := (actions.Store{Dir: store.Dir}).Change(func(r *actions.Registry) error { delete(r.Grants, id); return nil }); err != nil {
 			fmt.Fprintln(stderr, "Client revoked; stale action permission metadata could not be cleaned. Access remains revoked.")
+		}
+		if err := (controls.Policy{Store: actions.Store{Dir: store.Dir}}).Forget(id); err != nil {
+			fmt.Fprintln(stderr, "Client revoked; stale media/audio permission metadata could not be cleaned. Access remains revoked.")
 		}
 		fmt.Fprintln(stdout, "Client revoked; its streams and managed actions stop within about one second.")
 		return 0

@@ -197,7 +197,7 @@ class LocalWorkspaceRepository @Inject constructor(
             val item = requireNotNull(dao.widget(id))
             val all = dao.widgets(item.dashboardId)
             val ordered = if (actionsOnly) {
-                val actions = all.filter { it.kind == "action" }
+                val actions = all.filter { it.kind == "action" || it.kind == "media" }
                 val moved = moveItem(
                     actions,
                     actions.indexOfFirst {
@@ -205,7 +205,7 @@ class LocalWorkspaceRepository @Inject constructor(
                     },
                     delta
                 ).iterator()
-                all.map { if (it.kind == "action") moved.next() else it }
+                all.map { if (it.kind == "action" || it.kind == "media") moved.next() else it }
             } else {
                 moveItem(all, all.indexOfFirst { it.id == id }, delta)
             }

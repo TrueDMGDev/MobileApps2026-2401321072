@@ -174,6 +174,21 @@ object TrustedTransport {
 
 private interface AgentApi {
     @Streaming
+    @GET("api/v1/{domain}")
+    fun controlsState(
+        @retrofit2.http.Header("Authorization") authorization: String,
+        @retrofit2.http.Path("domain") domain: String
+    ): retrofit2.Call<ResponseBody>
+
+    @Streaming
+    @retrofit2.http.POST("api/v1/{domain}/control")
+    fun controlsCommand(
+        @retrofit2.http.Header("Authorization") authorization: String,
+        @retrofit2.http.Path("domain") domain: String,
+        @retrofit2.http.Body body: okhttp3.RequestBody
+    ): retrofit2.Call<ResponseBody>
+
+    @Streaming
     @GET("api/v1/info")
     fun info(
         @retrofit2.http.Header("Authorization") authorization: String
@@ -219,7 +234,8 @@ class AgentTransport(
     private val credential: Credentials,
     outerTls: javax.net.ssl.SSLContext? = null
 ) : DeviceTransport,
-    ActionGateway {
+    ActionGateway,
+    MediaGateway {
     private val client =
         device.selectedRelay?.let {
             RelayValidation.client(it, credential, outerTls)
@@ -241,7 +257,10 @@ class AgentTransport(
         val response = chain.proceed(chain.request())
         val path = response.request.url.encodedPath
         if (!response.isSuccessful &&
-            (path.startsWith("/api/v1/actions") || path.startsWith("/api/v1/executions"))
+            (
+                path.startsWith("/api/v1/actions") || path.startsWith("/api/v1/executions") ||
+                    path.startsWith("/api/v1/media") || path.startsWith("/api/v1/audio")
+                )
         ) {
             val bytes = response.body?.use { body ->
                 body.byteStream().use { input ->
@@ -267,7 +286,8 @@ class AgentTransport(
     ).client(actionClient).build().create(AgentApi::class.java)
     private suspend fun request(
         call: retrofit2.Call<ResponseBody>,
-        action: Boolean = false
+        action: Boolean = false,
+        control: Boolean = false
     ): String = suspendCancellableCoroutine { continuation ->
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : retrofit2.Callback<ResponseBody> {
@@ -275,7 +295,10 @@ class AgentTransport(
                 if (continuation.isActive) {
                     continuation.resumeWithException(
                         if (action) {
-                            val execution = call.request().url.encodedPath.endsWith("/execute")
+                            val execution = (
+                                call.request().url.encodedPath.endsWith("/execute") ||
+                                    call.request().url.encodedPath.endsWith("/control")
+                                )
                             ActionFailure(
                                 if (execution) "result_unknown" else "action_unavailable",
                                 execution
@@ -311,7 +334,15 @@ class AgentTransport(
                                 ""
                             }
                         }.orEmpty()
-                        throw ActionFailure(ActionCodec.error(error, response.code()))
+                        throw ActionFailure(
+                            if (control) {
+                                MediaCodec.error(
+                                    error
+                                )
+                            } else {
+                                ActionCodec.error(error, response.code())
+                            }
+                        )
                     }
                     response.errorBody()?.close()
                     if (!response.isSuccessful) {
@@ -382,6 +413,82 @@ class AgentTransport(
             }
         })
     }
+    override suspend fun media(): MediaSnapshot = MediaCodec.media(
+        request(api.controlsState("Bearer ${credential.token}", "media"), true, true)
+    )
+    override suspend fun audio(): AudioSnapshot = MediaCodec.audio(
+        request(api.controlsState("Bearer ${credential.token}", "audio"), true, true)
+    )
+    override suspend fun control(domain: String, body: com.google.gson.JsonObject): ControlReceipt {
+        require(domain in setOf("media", "audio"))
+        val requestBody = okhttp3.RequestBody.Companion.run {
+            body.toString().toRequestBody(
+                okhttp3.MediaType.Companion.run { "application/json".toMediaType() }
+            )
+        }
+        return MediaCodec.receipt(
+            request(
+                api.controlsCommand("Bearer ${credential.token}", domain, requestBody),
+                true,
+                true
+            )
+        )
+    }
+    override suspend fun artwork(player: String, id: String): ByteArray =
+        suspendCancellableCoroutine { continuation ->
+            require(Regex("[A-Za-z0-9_.-]{1,64}").matches(player))
+            require(Regex("[A-Za-z0-9_.-]{1,64}").matches(id))
+            val url = okhttp3.HttpUrl.Companion.run {
+                CredentialStore.endpoint(device).toHttpUrl().newBuilder()
+                    .addPathSegments("api/v1/media/artwork").addPathSegment(player)
+                    .addPathSegment(id).build()
+            }
+            val call = client.newCall(
+                Request.Builder().url(url)
+                    .header("Authorization", "Bearer ${credential.token}").build()
+            )
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: java.io.IOException) {
+                    if (continuation.isActive) {
+                        continuation.resumeWithException(
+                            ActionFailure("backend_unavailable")
+                        )
+                    }
+                }
+                override fun onResponse(call: Call, response: Response) {
+                    try {
+                        val data = response.use {
+                            require(it.isSuccessful)
+                            require(it.header("Content-Type") in setOf("image/png", "image/jpeg"))
+                            val input = requireNotNull(it.body).byteStream()
+                            val output = java.io.ByteArrayOutputStream()
+                            val buffer = ByteArray(4096)
+                            while (output.size() <= 524288) {
+                                val n = input.read(
+                                    buffer,
+                                    0,
+                                    minOf(
+                                        buffer.size,
+                                        524289 - output.size()
+                                    )
+                                )
+                                if (n < 0) break
+                                output.write(buffer, 0, n)
+                            }
+                            output.toByteArray().also { bytes -> require(bytes.size <= 524288) }
+                        }
+                        if (continuation.isActive) continuation.resume(data)
+                    } catch (_: Exception) {
+                        if (continuation.isActive) {
+                            continuation.resumeWithException(
+                                ActionFailure("backend_unavailable")
+                            )
+                        }
+                    }
+                }
+            })
+        }
     override suspend fun actions(): List<AgentAction> =
         ActionCodec.actions(request(api.actions("Bearer ${credential.token}"), true))
     private fun actionBody(request: String, confirmation: String?): okhttp3.RequestBody {

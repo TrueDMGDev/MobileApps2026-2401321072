@@ -1,7 +1,8 @@
-# Deckline API v1 (through M3.3)
+# Deckline API v1 (through M3.4)
 
 Telemetry, locally authorized short-lived enrollment and explicitly granted actions
-are implemented. There is no media, remote shell or configuration-write endpoint.
+and structured media/audio controls are implemented. There is no remote shell or
+configuration-write endpoint.
 API version is the integer `1`;
 clients reject other versions and ignore additive unknown fields.
 
@@ -16,7 +17,7 @@ Authentication attempts are limited per actual remote IP (five failures / 30 sec
 ## Endpoints
 
 - `GET /api/v1/info`: `id` (stable random agent ID), `name`, `version`, `apiVersion`,
-  `os`, `cpuModel`, `capabilities` (`telemetry`, `telemetry.stream`, `actions.v1` in agent 0.6.0), `gpus`,
+  `os`, `cpuModel`, `capabilities` (`telemetry`, `telemetry.stream`, `actions.v1`, `media.v1`, `audio.v1` in agent 0.7.0), `gpus`,
   and optional `networkInterface`. GPU inventory represents startup discovery;
   current availability is authoritative in each telemetry snapshot.
 - `GET /api/v1/telemetry`: latest shared snapshot.
@@ -265,3 +266,63 @@ private locking, atomic rename and fsync. No identity/client/credential migratio
 required. Revocation/disable/delete checks interrupt managed commands approximately
 every 250 ms; detached effects cannot be rolled back. See [ACTIONS.md](ACTIONS.md)
 for the full threat model, backend limitations and local authorization workflow.
+
+## Media/audio (additive 0.7.0 capabilities)
+
+All routes retain the same authentication, Origin rejection and inner TLS contract.
+Only an active independent client with explicit local grants can use them. Legacy
+telemetry credentials receive 403. Metadata and control permissions are separate;
+see [setup, security, identities and exact limits](MEDIA.md).
+
+| Route | Contract |
+|---|---|
+| `GET /api/v1/media` | `{players: [...], active: ID-or-empty}`; scoped metadata and authorized controls |
+| `GET /api/v1/audio` | `{targets: [...], defaultOutput: ID-or-empty, defaultInput: ID-or-empty}` |
+| `POST /api/v1/media/control` | Strict structured operation; 202 receipt |
+| `POST /api/v1/audio/control` | Strict structured operation; 202 receipt |
+| `GET /api/v1/media/artwork/PLAYER_ID/CONTENT_HASH` | Currently authorized bounded PNG/JPEG, or 404 |
+
+Player fields: `id`, `instance`, `name`, `playback` (Playing/Paused/Stopped),
+`title`, `artist`, `album`, opaque `trackId`, nullable `durationMs`, `positionMs`,
+`shuffle`, `repeat` (None/Track/Playlist), normalized `volume`, authorized `controls`
+and optional opaque `artwork` content hash. No D-Bus address/track path/filesystem
+path is returned. At most eight players. Empty selection is an empty string.
+
+Audio targets: `id`, `kind` (output/input/stream), `name`, `volume` (0–100), `mute`,
+`amplified`, authorized `controls` (volume/mute/default). Empty default IDs mean
+unavailable or not readable by that client. At most 64 targets. Backend numeric
+IDs, process command lines and server cookies are never returned.
+
+Control request example (the client generates a fresh canonical UUID):
+
+```json
+{"requestId":"00000000-0000-0000-0000-000000000001","target":"OPAQUE_PLAYER_ID","instance":"OPAQUE_INSTANCE_ID","command":"next"}
+```
+
+Media commands: `play`, `pause`, `play_pause`, `stop`, `next`, `previous`, `seek`,
+`shuffle`, `repeat`, `volume`. Every media request requires the observed instance.
+Seek requires `trackId` and integer `positionMs` within observed duration (maximum
+seven days); shuffle requires boolean `shuffle`; repeat requires enum `repeat`;
+volume requires finite normalized `volume`. Audio commands: `volume` + number,
+`mute` + explicit boolean, or `default` without a value. Unrelated/extra fields,
+unknown/duplicate JSON keys, unsafe IDs, queries, encoded paths, extra bodies and
+unsupported types are rejected. Requests are at most 1024 bytes and JSON state
+responses at most 65536 bytes. Artwork is a separate authenticated bounded response.
+
+202 receipt: `{requestId: UUID, status: CODE}`. `accepted` means backend invocation,
+not confirmed effect; refresh state. Dispatched failures may return a receipt with
+`unsupported`, `player_unavailable`, `target_unavailable`, `permission_denied`,
+`backend_failure`, `backend_unavailable`, `stale_target` or `unknown_outcome`.
+Admission/validation errors use `error.code`: 400 invalid_request, 403
+permission_denied, 404 unavailable, 409 unsupported/stale_target/request_conflict,
+429 control_busy/control_limited, 503 backend failure/unavailable. Methods outside
+GET/POST return 405. Error messages never contain raw helper/D-Bus diagnostics.
+
+Deduplication is shared by both transports and domains: client + request UUID, with
+a digest of the complete domain/payload; mismatched reuse conflicts. The agent
+persists an unknown receipt before invocation, retains up to 256 for ten minutes,
+and never replays after restart. Reauthorization precedes duplicate delivery. A
+closed/replaced target may be rejected even if an earlier receipt remains. After
+retention expiry a UUID is no longer protected; clients must never deliberately
+reuse it. Android sends once, cancels/invalidates old contexts, and never retries
+an ambiguous POST through another transport or queues offline operations.

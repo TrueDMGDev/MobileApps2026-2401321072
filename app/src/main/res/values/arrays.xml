@@ -46,4 +46,9 @@
         <item>Compact</item>
         <item>Full width</item>
     </string-array>
+    <string-array name="media_kinds">
+        <item>Now Playing</item><item>Playback controls</item><item>Volume slider</item>
+        <item>Mute button</item><item>Microphone</item><item>Output device selector</item>
+        <item>Input device selector</item>
+    </string-array>
 </resources>

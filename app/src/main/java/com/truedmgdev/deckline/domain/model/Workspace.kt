@@ -64,12 +64,28 @@ enum class MetricKey {
 enum class MetricStyle { NUMERIC, BAR, GAUGE, GRAPH }
 enum class IconKey { TERMINAL, GAME, LOCK, FOLDER, MUSIC, POWER }
 enum class Accent { LAVENDER, BLUE, GREEN, AMBER, PINK, GRAY }
+enum class MediaKind {
+    NOW_PLAYING,
+    PLAYBACK,
+    VOLUME,
+    MUTE,
+    MICROPHONE,
+    OUTPUT_DEVICE,
+    INPUT_DEVICE
+}
 enum class ThemeChoice { SYSTEM, LIGHT, DARK }
 sealed interface WidgetConfig {
     data class Metric(val key: MetricKey, val style: MetricStyle, val gpuId: String? = null) :
         WidgetConfig
     data class Action(val actionId: String, val icon: IconKey, val accent: Accent) : WidgetConfig
-    data class Media(val playerId: String? = null, val showVolume: Boolean = true) : WidgetConfig
+    data class Media(
+        val playerId: String? = null,
+        val showVolume: Boolean = true,
+        val mediaKind: MediaKind = MediaKind.NOW_PLAYING,
+        val targetId: String? = null,
+        val icon: IconKey = IconKey.MUSIC,
+        val accent: Accent = Accent.LAVENDER
+    ) : WidgetConfig
     data object Unsupported : WidgetConfig
 }
 data class UserPreferences(
@@ -121,7 +137,8 @@ data class EditorDraft(
     val icon: Int = 0,
     val accent: Int = 0,
     val fullWidth: Boolean = false,
-    val volume: Boolean = true
+    val volume: Boolean = true,
+    val mediaKind: Int = 0
 ) : Serializable {
     fun widgetConfig(): WidgetConfig = when (category) {
         0 -> WidgetConfig.Metric(
@@ -134,6 +151,13 @@ data class EditorDraft(
 
         1 -> WidgetConfig.Action(reference.trim(), IconKey.entries[icon], Accent.entries[accent])
 
-        else -> WidgetConfig.Media(reference.trim().ifEmpty { null }, volume)
+        else -> WidgetConfig.Media(
+            reference.trim().ifEmpty { null }.takeIf { mediaKind <= 1 },
+            volume,
+            MediaKind.entries[mediaKind],
+            reference.trim().ifEmpty { null }.takeIf { mediaKind > 1 },
+            IconKey.entries[icon],
+            Accent.entries[accent]
+        )
     }
 }

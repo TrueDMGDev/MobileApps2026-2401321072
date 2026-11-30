@@ -51,6 +51,7 @@ func testRealAPIRelay(t *testing.T, invite bool) {
 	}
 	defer manager.Close()
 	handler.Actions = manager
+	handler.Controls = controlFixture(t, store)
 	apiServer.Config.Handler = handler
 	cert, key, _ := store.TLSFiles()
 	pair, e := tls.LoadX509KeyPair(cert, key)
@@ -170,6 +171,7 @@ func testRealAPIRelay(t *testing.T, invite bool) {
 		t.Fatal("inner REST")
 	}
 	verifyActionAcrossTransports(t, ctx, store, handler, apiServer.URL, roots, client, issued, legacy)
+	verifyControlsAcrossTransports(t, ctx, store, handler, apiServer.URL, roots, client, issued, legacy)
 
 	ws, _, e := websocket.Dial(ctx, "wss"+strings.TrimPrefix(apiServer.URL, "https")+"/api/v1/telemetry/stream", &websocket.DialOptions{HTTPClient: client, HTTPHeader: http.Header{"Authorization": []string{"Bearer " + issued.Token}}})
 	if e != nil {

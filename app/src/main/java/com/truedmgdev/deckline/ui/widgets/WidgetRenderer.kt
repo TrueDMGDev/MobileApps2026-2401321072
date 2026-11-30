@@ -17,6 +17,8 @@ object WidgetRenderer {
     fun render(b: ItemWidgetBinding, widget: Widget) {
         val context = b.root.context
         b.title.text = widget.title
+        b.title.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, 0, 0)
+        androidx.core.widget.TextViewCompat.setCompoundDrawableTintList(b.title, null)
         b.unavailable.isVisible = widget.config !is WidgetConfig.Action
         b.status.isVisible = widget.config !is WidgetConfig.Metric
         b.metricVisual.isVisible = false

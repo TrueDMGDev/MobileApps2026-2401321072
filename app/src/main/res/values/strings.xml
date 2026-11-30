@@ -46,9 +46,9 @@
     <string name="accent">Accent color</string>
     <string name="size">Size</string>
     <string name="action_reference">Agent action ID</string>
-    <string name="player_reference">Player ID (optional)</string>
+    <string name="player_reference">Player or audio target ID (optional)</string>
     <string name="gpu_reference">GPU ID (optional)</string>
-    <string name="show_volume">Show unavailable volume control</string>
+    <string name="show_volume">Show master output volume</string>
     <string name="save">Save</string>
     <string name="cancel">Cancel</string>
     <string name="editor_title">Configure %1$s</string>
@@ -195,4 +195,30 @@ Only confirm a QR obtained from your own computer. Anyone with an active QR can 
     <string name="execute_action">Execute</string>
     <string name="actions_wrong_device">Connect the dashboard’s device before discovering actions.</string>
     <string name="actions_loading">Loading actions…</string>
+    <string name="media_kind">Media control type</string>
+    <string name="media_choose_target">Choose player or audio target</string>
+    <string name="media_loading">Loading media and audio…</string>
+    <string name="media_unsupported">Media or audio is unsupported by this agent</string>
+    <string name="media_permission_denied">Not authorized; grant media/audio permission locally</string>
+    <string name="media_accepted">Command accepted; showing observed state</string>
+    <string name="media_backend_failure">Media or audio backend unavailable</string>
+    <string name="media_no_player">No matching media player</string>
+    <string name="audio_no_target">Audio target unavailable; select it again if needed</string>
+    <string name="media_seek">Playback position</string>
+    <string name="media_stop">Stop</string>
+    <string name="media_shuffle">Shuffle</string>
+    <string name="media_repeat">Repeat</string>
+    <string name="media_automatic">Follow active player</string>
+    <string name="audio_default_output">Follow default output</string>
+    <string name="audio_default_input">Follow default input</string>
+    <string name="audio_level">Volume, 0 to 100 percent</string>
+    <string name="audio_select_device">Select default audio device</string>
+    <string name="audio_mute">Mute</string><string name="audio_unmute">Unmute</string>
+    <string name="audio_level_named">%1$s · %2$d%%</string>
+    <string name="media_playback">Playback: %1$s</string>
+    <string name="media_position">%1$d / %2$d seconds</string>
+    <string name="media_setting">%1$s: %2$s</string>
+    <string name="media_none">No active media</string>
+    <string name="audio_unmute_named">Unmute %1$s</string>
+    <string name="audio_mute_named">Mute %1$s</string>
 </resources>

@@ -77,8 +77,11 @@ class EditorViewModel @Inject constructor(
 
                                 is WidgetConfig.Media -> value.copy(
                                     category = 2,
-                                    reference = config.playerId.orEmpty(),
-                                    volume = config.showVolume
+                                    reference = (config.playerId ?: config.targetId).orEmpty(),
+                                    volume = config.showVolume,
+                                    mediaKind = config.mediaKind.ordinal,
+                                    icon = config.icon.ordinal,
+                                    accent = config.accent.ordinal
                                 )
 
                                 WidgetConfig.Unsupported -> error("Unsupported widget")

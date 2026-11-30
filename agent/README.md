@@ -1,6 +1,6 @@
 # decklined
 
-Regular-user Linux telemetry and locally authorized action agent, version 0.6.0. Build from this directory:
+Regular-user Linux telemetry, locally authorized actions and native multimedia/audio agent, version 0.7.0. Build from this directory:
 
 ```sh
 go build -o ./bin/decklined ./cmd/decklined
@@ -166,3 +166,12 @@ start disabled; existing clients retain telemetry without action permission. Use
 `clients permissions/grant/revoke-permission`. Policy changes apply live under a
 private file lock. No remote action-management or shell API is exposed. The existing
 relay 0.5.1 protocol remains compatible and needs no upgrade for action transport.
+
+## Multimedia and audio
+
+M3.4 adds native MPRIS playback and structured PulseAudio/PipeWire-compatible mixer
+controls with independent, initially empty, client grants. See [MEDIA.md](MEDIA.md)
+for setup, permissions, widget workflows, identity/restart semantics, safety limits,
+read-only diagnostics and owner-assisted real-backend acceptance. Pairing and the
+0.5.1 relay transport remain unchanged. No audio capture, remote shell, arbitrary
+D-Bus methods or permission-granting network endpoint is added.
