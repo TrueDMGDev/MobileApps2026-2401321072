@@ -3,6 +3,7 @@ package actions
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -75,6 +76,23 @@ func TestManagedCommandsHaveLiteralArgumentsBoundedOutputAndTimeoutCleanup(t *te
 	}
 }
 func TestSessionBackendsUseOnlyMockToolsAndReportLaunchSemantics(t *testing.T) {
+	shells := []string{"/bin/sh"}
+	// Resolve before the fixture replaces PATH with mock tools only.
+	for _, name := range []string{"bash", "dash"} {
+		if path, err := exec.LookPath(name); err == nil {
+			shells = append(shells, path)
+		} else {
+			t.Logf("%s is not installed; exercising the other available shells", name)
+		}
+	}
+	for _, shell := range shells {
+		t.Run(filepath.Base(shell), func(t *testing.T) {
+			testSessionBackendsWithShell(t, shell)
+		})
+	}
+}
+func testSessionBackendsWithShell(t *testing.T, shell string) {
+	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
 	t.Setenv("WAYLAND_DISPLAY", "fixture")
@@ -87,7 +105,19 @@ func TestSessionBackendsUseOnlyMockToolsAndReportLaunchSemantics(t *testing.T) {
 	os.WriteFile(filepath.Join(data, "applications", "fixture.desktop"), []byte("[Desktop Entry]\nType=Application\nName=Fixture\nExec=literal-not-executed %U\n"), 0600)
 	marker := filepath.Join(dir, "calls")
 	for _, name := range []string{"gio", "busctl", "xdotool"} {
-		script(t, filepath.Join(dir, name), "printf '%s\\n' \"$*\" >> '"+marker+"'\ncase \"$*\" in *Can*) printf 's \\\"yes\\\"\\n';; *introspect*) printf '.Lock method';; esac\n")
+		body := "printf '%s\\n' \"$*\" >> '" + marker + "'\n" + `case "$*" in
+*Can*) printf '%s\n' 's "yes"';;
+*introspect*) printf '%s\n' '.Lock method';;
+esac
+`
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!"+shell+"\n"+body), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Verify exact bytes from the mock, without invoking the real system bus.
+	response, err := exec.Command(filepath.Join(dir, "busctl"), "CanSuspend").Output()
+	if err != nil || string(response) != "s \"yes\"\n" {
+		t.Fatalf("mock authorization response: %q, error: %v", response, err)
 	}
 	for _, d := range []Definition{{ID: "app", Name: "App", Type: "application", DesktopID: "fixture.desktop", TimeoutSeconds: 1}, {ID: "url", Name: "URL", Type: "url", URL: "https://example.invalid/", TimeoutSeconds: 1}, {ID: "lock", Name: "Lock", Type: "system", System: "lock", TimeoutSeconds: 1}} {
 		if availability := (Linux{}).Availability(context.Background(), d); availability != "available" {
