@@ -17,6 +17,33 @@ class WidgetAdapter(private val action: (Widget, RecordAction) -> Unit) :
         override fun areItemsTheSame(oldItem: Widget, newItem: Widget) = oldItem.id == newItem.id
         override fun areContentsTheSame(oldItem: Widget, newItem: Widget) = oldItem == newItem
     }) {
+    var media = com.truedmgdev.deckline.data.repository.MediaUiState()
+        set(value) {
+            field = value
+            notifyItemRangeChanged(0, itemCount, "media")
+        }
+    var mediaControl: (
+        com.truedmgdev.deckline.data.remote.ActionContext,
+        String,
+        com.google.gson.JsonObject
+    ) -> Unit = { _, _, _ -> }
+    var mediaScope: kotlinx.coroutines.CoroutineScope? = null
+    var artwork: suspend (
+        com.truedmgdev.deckline.data.remote.ActionContext,
+        String,
+        String
+    ) -> android.graphics.Bitmap? = { _, _, _ -> null }
+    private fun bindMedia(holder: Holder, widget: Widget) {
+        holder.mediaWidget.bind(
+            holder.binding,
+            widget,
+            media,
+            editing,
+            mediaControl,
+            mediaScope,
+            artwork
+        )
+    }
     var actions = com.truedmgdev.deckline.data.repository.ActionState()
         set(value) {
             field = value
@@ -51,10 +78,11 @@ class WidgetAdapter(private val action: (Widget, RecordAction) -> Unit) :
         }
     override fun onBindViewHolder(holder: Holder, position: Int, payloads: MutableList<Any>) {
         if (payloads.isNotEmpty() &&
-            payloads.all { it == "telemetry" || it == "actions" }
+            payloads.all { it == "telemetry" || it == "actions" || it == "media" }
         ) {
             WidgetRenderer.telemetry(holder.binding, getItem(position), telemetry)
             bindAction(holder, getItem(position))
+            bindMedia(holder, getItem(position))
         } else {
             onBindViewHolder(holder, position)
         }
@@ -68,7 +96,13 @@ class WidgetAdapter(private val action: (Widget, RecordAction) -> Unit) :
                 notifyItemRangeChanged(0, itemCount, "editing")
             }
         }
-    class Holder(val binding: ItemWidgetBinding) : RecyclerView.ViewHolder(binding.root)
+    class Holder(val binding: ItemWidgetBinding) : RecyclerView.ViewHolder(binding.root) {
+        val mediaWidget = MediaWidget()
+    }
+    override fun onViewRecycled(holder: Holder) {
+        holder.mediaWidget.recycle()
+        super.onViewRecycled(holder)
+    }
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) =
         Holder(ItemWidgetBinding.inflate(LayoutInflater.from(parent.context), parent, false))
     override fun onBindViewHolder(holder: Holder, position: Int) {
@@ -77,6 +111,7 @@ class WidgetAdapter(private val action: (Widget, RecordAction) -> Unit) :
             WidgetRenderer.render(this, widget)
             WidgetRenderer.telemetry(this, widget, telemetry)
             bindAction(holder, widget)
+            bindMedia(holder, widget)
             editor.isVisible = editing
             edit.isEnabled = widget.config != WidgetConfig.Unsupported
             up.isEnabled = position > 0

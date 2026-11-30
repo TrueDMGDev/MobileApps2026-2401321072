@@ -97,7 +97,10 @@ object Validation {
 
             is WidgetConfig.Metric -> config.gpuId?.let { reference(it, false) }
 
-            is WidgetConfig.Media -> config.playerId?.let { reference(it, false) }
+            is WidgetConfig.Media -> {
+                config.playerId?.let { reference(it, false) }
+                config.targetId?.let { reference(it, false) }
+            }
 
             WidgetConfig.Unsupported -> throw InputException(
                 InputField.REFERENCE,

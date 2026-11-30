@@ -27,6 +27,7 @@ class EditorDialog : DialogFragment() {
     private var binding: DialogEditorBinding? = null
     private var rendering = false
     private val actions: ActionViewModel by activityViewModels()
+    private val media: MediaViewModel by activityViewModels()
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         val b = DialogEditorBinding.inflate(layoutInflater)
         binding = b
@@ -56,6 +57,57 @@ class EditorDialog : DialogFragment() {
             view.setOnItemClickListener { _, _, index, _ -> update { change(it, index) } }
         }
         choice(b.inputCategory, R.array.categories) { d, n -> d.copy(category = n, reference = "") }
+        choice(b.inputMediaKind, R.array.media_kinds) { d, n ->
+            d.copy(mediaKind = n, reference = "")
+        }
+        b.chooseMediaTarget.setOnClickListener {
+            lifecycleScope.launch {
+                val deviceId = viewModel.widgetDeviceId()
+                b.chooseMediaTarget.isEnabled = false
+                try {
+                    media.repository.refresh()
+                } finally {
+                    if (binding === b) b.chooseMediaTarget.isEnabled = true
+                }
+                if (binding !== b) return@launch
+                val state = media.repository.state.value
+                val draft = viewModel.draft.value ?: return@launch
+                if (state.context?.device?.id != deviceId) {
+                    MaterialAlertDialogBuilder(
+                        requireContext()
+                    ).setMessage(R.string.actions_wrong_device)
+                        .setPositiveButton(android.R.string.ok, null).show()
+                    return@launch
+                }
+                val options = mutableListOf<Pair<String, String>>()
+                if (draft.mediaKind <= 1) {
+                    options += "" to getString(R.string.media_automatic)
+                    options += state.media?.players.orEmpty().map { it.id to it.name }
+                } else {
+                    val microphone = draft.mediaKind == 4
+                    options += if (microphone) {
+                        "default.input" to getString(R.string.audio_default_input)
+                    } else {
+                        "default.output" to getString(R.string.audio_default_output)
+                    }
+                    options += state.audio?.targets.orEmpty().filter {
+                        if (microphone) it.kind == "input" else it.kind in setOf("output", "stream")
+                    }.map { it.id to it.name }
+                }
+                val error = if (draft.mediaKind <= 1) state.mediaError else state.audioError
+                if (error != null) {
+                    MaterialAlertDialogBuilder(requireContext()).setMessage(mediaLabel(error))
+                        .setPositiveButton(android.R.string.ok, null).show()
+                } else {
+                    MaterialAlertDialogBuilder(
+                        requireContext()
+                    ).setTitle(R.string.media_choose_target)
+                        .setItems(options.map { it.second }.toTypedArray()) { _, n ->
+                            update { it.copy(reference = options[n].first) }
+                        }.show()
+                }
+            }
+        }
         choice(b.inputMetric, R.array.metrics) { d, n -> d.copy(metric = n) }
         choice(b.inputPresentation, R.array.presentations) { d, n -> d.copy(presentation = n) }
         choice(b.inputIcon, R.array.icons) { d, n -> d.copy(icon = n) }
@@ -222,6 +274,7 @@ class EditorDialog : DialogFragment() {
         choice(b.inputIcon, R.array.icons, d.icon)
         choice(b.inputAccent, R.array.accents, d.accent)
         choice(b.inputSize, R.array.sizes, if (d.fullWidth) 1 else 0)
+        choice(b.inputMediaKind, R.array.media_kinds, d.mediaKind)
         val widget = d.kind == "widget"
         b.hostLayout.isVisible = d.kind == "device"
         b.portLayout.isVisible = d.kind == "device"
@@ -232,10 +285,13 @@ class EditorDialog : DialogFragment() {
             widget && d.category == 0
         b.gpuLayout.isVisible = widget && d.category == 0 && d.metric in listOf(2, 3, 5)
         b.chooseAction.isVisible = widget && d.category == 1
-        b.iconLayout.isVisible = widget && d.category == 1
+        b.iconLayout.isVisible = widget && d.category != 0
         b.accentLayout.isVisible =
-            widget && d.category == 1
-        b.referenceLayout.isVisible = widget && d.category != 0
+            widget && d.category != 0
+        b.mediaKindLayout.isVisible = widget && d.category == 2
+        b.chooseMediaTarget.isVisible = widget && d.category == 2 && d.mediaKind < 5
+        b.referenceLayout.isVisible =
+            widget && d.category != 0 && (d.category == 1 || d.mediaKind < 5)
         b.referenceLayout.setHint(
             if (d.category ==
                 2
@@ -245,7 +301,7 @@ class EditorDialog : DialogFragment() {
                 R.string.action_reference
             }
         )
-        b.showVolume.isVisible = widget && d.category == 2
+        b.showVolume.isVisible = widget && d.category == 2 && d.mediaKind == 0
         b.showVolume.isChecked = d.volume
         rendering = false
         (dialog as? androidx.appcompat.app.AlertDialog)?.getButton(

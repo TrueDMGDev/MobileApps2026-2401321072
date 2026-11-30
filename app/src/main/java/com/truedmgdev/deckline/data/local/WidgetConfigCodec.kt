@@ -7,6 +7,7 @@ import com.google.gson.stream.JsonReader
 import com.truedmgdev.deckline.domain.Validation
 import com.truedmgdev.deckline.domain.model.Accent
 import com.truedmgdev.deckline.domain.model.IconKey
+import com.truedmgdev.deckline.domain.model.MediaKind
 import com.truedmgdev.deckline.domain.model.MetricKey
 import com.truedmgdev.deckline.domain.model.MetricStyle
 import com.truedmgdev.deckline.domain.model.WidgetConfig
@@ -43,6 +44,10 @@ object WidgetConfigCodec {
                 is WidgetConfig.Media -> {
                     config.playerId?.let { addProperty("playerId", it) }
                     addProperty("showVolume", config.showVolume)
+                    addProperty("mediaKind", config.mediaKind.name)
+                    config.targetId?.let { addProperty("targetId", it) }
+                    addProperty("icon", config.icon.name)
+                    addProperty("accent", config.accent.name)
                 }
 
                 WidgetConfig.Unsupported -> error("Unsupported configuration")
@@ -73,7 +78,11 @@ object WidgetConfigCodec {
                 obj.get("showVolume").asJsonPrimitive.let {
                     require(it.isBoolean)
                     it.asBoolean
-                }
+                },
+                obj.optionalString("mediaKind")?.let(MediaKind::valueOf) ?: MediaKind.NOW_PLAYING,
+                obj.optionalString("targetId"),
+                obj.optionalString("icon")?.let(IconKey::valueOf) ?: IconKey.MUSIC,
+                obj.optionalString("accent")?.let(Accent::valueOf) ?: Accent.LAVENDER
             )
 
             else -> WidgetConfig.Unsupported

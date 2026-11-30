@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 abstract class WorkspaceFragment(private val actionsOnly: Boolean) :
     Fragment(R.layout.fragment_workspace) {
     private val actions: ActionViewModel by activityViewModels()
+    private val media: MediaViewModel by activityViewModels()
     private var actionConfirmation: androidx.appcompat.app.AlertDialog? = null
     private val connection: ConnectionViewModel by activityViewModels()
     private val viewModel: WorkspaceViewModel by activityViewModels()
@@ -136,6 +137,13 @@ abstract class WorkspaceFragment(private val actionsOnly: Boolean) :
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
+                    adapter.mediaScope = viewLifecycleOwner.lifecycleScope
+                    adapter.artwork = { context, player, id -> media.artwork(context, player, id) }
+                    adapter.mediaControl =
+                        { context, domain, body -> media.control(context, domain, body) }
+                    media.repository.state.collect { adapter.media = it }
+                }
+                launch {
                     actions.repository.state.collect { state ->
                         adapter.actions = state
                         val prompt = state.prompt
@@ -198,7 +206,10 @@ abstract class WorkspaceFragment(private val actionsOnly: Boolean) :
                     val items = state.workspace.widgets.filter {
                         it.dashboardId ==
                             state.selection.dashboard?.id &&
-                            (!actionsOnly || it.config is WidgetConfig.Action)
+                            (
+                                !actionsOnly || it.config is WidgetConfig.Action ||
+                                    it.config is WidgetConfig.Media
+                                )
                     }
                     adapter.editing = state.editing
                     adapter.submitList(items)

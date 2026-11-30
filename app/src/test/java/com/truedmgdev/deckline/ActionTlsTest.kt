@@ -83,6 +83,8 @@ class ActionTlsTest {
         server.httpsConfigurator = HttpsConfigurator(tls)
         val posts = AtomicInteger()
         val received = AtomicInteger()
+        val mediaPosts = AtomicInteger()
+        val level = AtomicInteger(40)
         val request = "00000000-0000-0000-0000-000000000001"
         val result = """{"id":"execution","requestId":"$request","actionId":"fixture",""" +
             """"state":"completed"}"""
@@ -93,6 +95,38 @@ class ActionTlsTest {
             val body: String
             val status: Int
             when {
+                path == "/api/v1/media" -> {
+                    status = 200
+                    body = """{"players":[{"id":"player","instance":"instance","name":"Fixture",
+                        "playback":"Playing","title":"Track ${mediaPosts.get()}","artist":"",
+                        "album":"","trackId":"track","durationMs":10000,"positionMs":1000,
+                        "controls":["next"],"shuffle":null,"repeat":null,"volume":null}],
+                        "active":"player"}
+                    """.trimIndent()
+                }
+
+                path == "/api/v1/audio" -> {
+                    status = 200
+                    body = """{"targets":[{"id":"output","kind":"output","name":"Fixture",
+                        "volume":${level.get()},"mute":true,"amplified":false,
+                        "controls":["volume","mute"]}],"defaultOutput":"output",
+                        "defaultInput":""}
+                    """.trimIndent()
+                }
+
+                path.endsWith("/control") -> {
+                    val sent = com.google.gson.JsonParser.parseString(
+                        exchange.requestBody.bufferedReader().readText()
+                    ).asJsonObject
+                    if (path.contains("/media/")) {
+                        mediaPosts.incrementAndGet()
+                    } else {
+                        level.set(sent.get("volume").asInt)
+                    }
+                    status = 202
+                    body = """{"requestId":"$request","status":"accepted"}"""
+                }
+
                 path == "/api/v1/actions" -> {
                     status = 200
                     body =
@@ -258,6 +292,31 @@ class ActionTlsTest {
                     relays = listOf(RelayAccess(endpoint, admission))
                 )
             AgentTransport(device, credential, tls).use { gateway ->
+                assertEquals("Track 0", gateway.media().players.single().title)
+                assertEquals(40.0, gateway.audio().targets.single().volume, 0.0)
+                val mediaCommand = com.google.gson.JsonObject().apply {
+                    addProperty("requestId", request)
+                    addProperty("target", "player")
+                    addProperty("instance", "instance")
+                    addProperty("command", "next")
+                }
+                assertEquals("accepted", gateway.control("media", mediaCommand).status)
+                assertEquals("Track 1", gateway.media().players.single().title)
+                assertEquals(1, mediaPosts.get())
+                val audioCommand = com.google.gson.JsonObject().apply {
+                    addProperty("requestId", request)
+                    addProperty("target", "output")
+                    addProperty("command", "volume")
+                    addProperty("volume", 55)
+                }
+                assertEquals("accepted", gateway.control("audio", audioCommand).status)
+                val observed = gateway.audio().targets.single()
+                assertEquals(55.0, observed.volume, 0.0)
+                assertTrue(observed.mute)
+                AgentTransport(device.copy(selectedRelay = null), credential).use { direct ->
+                    assertEquals("Track 1", direct.media().players.single().title)
+                    assertEquals(55.0, direct.audio().targets.single().volume, 0.0)
+                }
                 assertEquals("fixture", gateway.actions().single().id)
                 val confirmation = gateway.confirmation("fixture", request)
                 assertEquals("c".repeat(43), confirmation)

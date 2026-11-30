@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"github.com/TrueDMGDev/MobileApps2026-2401321072/agent/internal/actions"
+	"github.com/TrueDMGDev/MobileApps2026-2401321072/agent/internal/controls"
 	"github.com/TrueDMGDev/MobileApps2026-2401321072/agent/internal/provision"
 	"os"
 	"path/filepath"
@@ -63,6 +64,20 @@ func TestActionCLILocalWorkflowPermissionsAndIdentityPreservation(t *testing.T) 
 	if !strings.Contains(out.String(), "cli.action") || strings.Contains(out.String(), client.Token) {
 		t.Fatal("permission inspection")
 	}
+	for _, perm := range controls.Permissions {
+		command(0, "clients", "grant", "--client", client.ClientID, "--permission", perm, "--target", "player")
+		if !(controls.Policy{Store: actions.Store{Dir: dir}}).Allowed(client.ClientID, perm, "player") {
+			t.Fatal("media grant absent")
+		}
+		command(0, "clients", "permissions", "--client", client.ClientID)
+		if !strings.Contains(out.String(), perm) || strings.Contains(out.String(), client.Token) {
+			t.Fatal("permission inspection")
+		}
+		command(0, "clients", "revoke-permission", "--client", client.ClientID, "--permission", perm, "--target", "player")
+	}
+	command(2, "clients", "grant", "--client", "legacy", "--permission", "media.control")
+	command(2, "clients", "grant", "--client", client.ClientID, "--permission", "shell")
+	command(2, "clients", "grant", "--client", client.ClientID, "--permission", "media.control", "--action", "cli.action")
 	command(0, "actions", "edit", "--id", "cli.action", "--name", "Renamed")
 	store := actions.Store{Dir: dir}
 	if !store.Allowed(client.ClientID, "cli.action") {

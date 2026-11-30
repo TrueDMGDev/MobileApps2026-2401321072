@@ -221,3 +221,15 @@ with `actions add`, inspect and `actions enable --id ID`, then explicitly
 stable action ID without re-pairing. No automatic grants or production actions are
 created during upgrade. See [ACTIONS.md](ACTIONS.md) for the complete CLI, supported
 backends, confirmation/revocation semantics and manual acceptance steps.
+
+## Media/audio local permissions (0.7.0)
+
+`decklined media list [--state-dir DIR]` and `decklined audio list [--state-dir DIR]`
+are read-only diagnostics in the desktop session. `clients permissions --client ID`
+lists action and media/audio grants. `clients grant --client ID --permission PERM
+--target TARGET` and `clients revoke-permission` manage the separate media/audio
+policy; `--action ID` retains its existing meaning and cannot be combined with
+`--permission`. Target defaults to `*`, so explicitly supply an exact discovered ID
+when you want a narrow grant. No new access is implicit in enrollment or upgrade.
+See [MEDIA.md](MEDIA.md) for all seven permissions and the complete setup/security
+contract. The future GUI will reuse these stores; it is not part of this release.

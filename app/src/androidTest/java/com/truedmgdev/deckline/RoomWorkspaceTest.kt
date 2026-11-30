@@ -47,6 +47,40 @@ class RoomWorkspaceTest {
         db.close()
     }
 
+    @Test fun deckReorderIncludesMediaWithoutMovingMetricSlots() = runBlocking {
+        val device = repository.saveDevice(null, "Fixture PC", "localhost", "8765")
+        val board = repository.saveDashboard(null, device, "Mixed board")
+        val metric = repository.saveWidget(
+            null,
+            board,
+            "Metric",
+            1,
+            WidgetConfig.Metric(MetricKey.CPU_USAGE, MetricStyle.NUMERIC)
+        )
+        val action = repository.saveWidget(
+            null,
+            board,
+            "Action",
+            1,
+            WidgetConfig.Action("fixture", IconKey.TERMINAL, Accent.LAVENDER)
+        )
+        val media = repository.saveWidget(null, board, "Media", 1, WidgetConfig.Media())
+        val secondMetric = repository.saveWidget(
+            null,
+            board,
+            "Second metric",
+            1,
+            WidgetConfig.Metric(MetricKey.RAM_USAGE, MetricStyle.NUMERIC)
+        )
+        repository.moveWidget(media, -1, true)
+        assertEquals(
+            listOf(metric, media, action, secondMetric),
+            repository.workspace.first().widgets.sortedBy { it.sortOrder }.map { it.id }
+        )
+        val config = repository.workspace.first().widgets.single { it.id == media }.config
+        assertEquals(WidgetConfig.Media(), config)
+    }
+
     @Test fun deviceCrud() = runBlocking {
         val id = repository.saveDevice(null, "PC", "localhost", "8765")
         val created = db.workspaceDao().device(id)!!

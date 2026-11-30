@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/TrueDMGDev/MobileApps2026-2401321072/agent/internal/actions"
+	"github.com/TrueDMGDev/MobileApps2026-2401321072/agent/internal/controls"
 	"github.com/TrueDMGDev/MobileApps2026-2401321072/agent/internal/provision"
 )
 
@@ -239,6 +240,8 @@ func actionPermissions(args []string, out, errOut io.Writer) int {
 	f.StringVar(&s.Dir, "state-dir", s.Dir, "private agent state")
 	client := f.String("client", "", "independent ID from clients list")
 	id := f.String("action", "", "one exact action ID; no wildcard")
+	permission := f.String("permission", "", "media.read/media.control/audio.read/audio.output/audio.stream/audio.input/audio.defaults")
+	target := f.String("target", "*", "exact media/audio target ID, or explicit * scope")
 	if e := f.Parse(args[1:]); e != nil {
 		if errors.Is(e, flag.ErrHelp) {
 			return 0
@@ -264,12 +267,31 @@ func actionPermissions(args []string, out, errOut io.Writer) int {
 				fmt.Fprintln(out, c, strings.Join(ids, ","))
 			}
 		}
-		fmt.Fprintln(out, "Other and newly added actions remain unauthorized.")
+		permissions, e := (controls.Policy{Store: store}).Read()
+		if e != nil {
+			fmt.Fprintln(errOut, e)
+			return 2
+		}
+		for c, grants := range permissions.Clients {
+			if *client == "" || c == *client {
+				for _, g := range grants {
+					fmt.Fprintln(out, c, g.Permission, g.Target)
+				}
+			}
+		}
+		fmt.Fprintln(out, "Other and newly added actions remain unauthorized. Media/audio require separate grants.")
 		return 0
 	}
 	if !actions.IDPattern.MatchString(*client) || op == "grant" && !s.ClientActive(*client) {
 		fmt.Fprintln(errOut, "active independent client required; legacy telemetry tokens cannot receive action permission")
 		return 2
+	}
+	if *permission != "" {
+		if *id != "" {
+			fmt.Fprintln(errOut, "choose --action or --permission")
+			return 2
+		}
+		return actionChanged((controls.Policy{Store: store}).Grant(*client, *permission, *target, op == "grant"), out, errOut)
 	}
 	return actionChanged(store.Grant(*client, *id, op == "grant"), out, errOut)
 }

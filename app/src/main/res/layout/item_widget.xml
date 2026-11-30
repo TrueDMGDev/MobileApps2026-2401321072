@@ -47,10 +47,31 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical">
+            <ImageView
+                android:id="@+id/artwork"
+                android:layout_width="72dp"
+                android:layout_height="72dp"
+                android:scaleType="centerCrop"
+                android:importantForAccessibility="no"
+                android:visibility="gone" />
             <TextView
+                android:id="@+id/track_title"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="@string/no_track" />
+                android:textAppearance="?attr/textAppearanceTitleMedium" />
+            <TextView
+                android:id="@+id/track_artist"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content" />
+            <TextView
+                android:id="@+id/track_album"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content" />
+            <HorizontalScrollView
+                android:id="@+id/playback_buttons"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fillViewport="true">
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -89,15 +110,59 @@
                     android:padding="12dp"
                     android:minWidth="0dp" />
             </LinearLayout>
+            </HorizontalScrollView>
             <com.google.android.material.slider.Slider
                 android:id="@+id/seek"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:enabled="false"
-                android:contentDescription="@string/position_unavailable"
-                app:thumbRadius="0dp" />
+                android:contentDescription="@string/media_seek" />
+            <LinearLayout
+                android:id="@+id/extra_playback"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/media_stop"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="48dp"
+                    android:text="@string/media_stop" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/media_shuffle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="48dp"
+                    android:text="@string/media_shuffle" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/media_repeat"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="48dp"
+                    android:text="@string/media_repeat" />
+            </LinearLayout>
+            <com.google.android.material.slider.Slider
+                android:id="@+id/audio_level"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:contentDescription="@string/audio_level"
+                android:valueFrom="0"
+                android:valueTo="100"
+                android:stepSize="1" />
+            <TextView
+                android:id="@+id/audio_status"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textAppearance="?attr/textAppearanceBodySmall" />
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/select_audio_device"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:text="@string/audio_select_device" />
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/volume"
+                android:minHeight="48dp"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:text="@string/volume_unavailable"

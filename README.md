@@ -3,14 +3,17 @@
 ## Идея
 
 Deckline е Android приложение за персонализируеми панели за Linux компютри.
-Текущият етап **M3.3 (0.6.0, versionCode 7)** добавя локално разрешени действия
+Текущият етап **M3.4 (0.7.0, versionCode 8)** добавя native media/audio контроли
+върху локално разрешените действия
 и Android action widgets върху secure onboarding и M3.2 remote connectivity,
 като запазва QR сдвояването с краткоживеещ
 еднократен enrollment secret, отделни client credentials, множество устройства
 и проверени direct endpoints. Запазени са ръчната TLS връзка и реалните
 CPU/RAM/GPU/VRAM/мрежови показатели от M2. Локалното редактиране
 остава достъпно офлайн. Action widgets изпълняват само конкретни локално разрешени action IDs.
-Мултимедийните контроли остават за M3.4.
+Media widgets вече поддържат Now Playing, playback, volume, mute, microphone и
+избор на input/output. Необходими са отделни локални client permissions;
+сдвояването не ги предоставя автоматично. [Настройка и ограничения](agent/MEDIA.md).
 
 ## Как работи
 
@@ -18,7 +21,7 @@ CPU/RAM/GPU/VRAM/мрежови показатели от M2. Локалното
 създава табла и добавя widgets за показатели, действия и мултимедия. Room пази
 устройствата, таблата, конфигурациите и подредбата. DataStore пази избраното
 работно пространство, темата и fullscreen настройката. Dashboard показва всички
-widgets, а Deck показва действията от същото табло. Редакторът позволява промяна
+widgets, а Deck показва action и media widgets от същото табло. Редакторът позволява промяна
 на заглавие, вид, представяне, икона, цвят и размер според категорията.
 Преместването става с достъпни бутони. Изтриването изисква потвърждение.
 Записано устройство не означава сдвоено или свързано устройство. Devices → Connection
@@ -267,3 +270,15 @@ See [action CLI, permission model, limits and manual upgrade](agent/ACTIONS.md)
 and [API contracts](agent/API.md#m33-actions-capability-agent-060).
 Controlled acceptance uses temporary marker scripts and isolated relay fixtures;
 no action was executed on the owner's desktop and no public relay was upgraded.
+
+## M3.4 media/audio
+
+Decklined 0.7.0 използва MPRIS през session D-Bus и `/usr/bin/pactl` JSON
+(PulseAudio/PipeWire). Не изпълнява shell за media/audio. Volume е 0–100%, mute е
+отделна изрична операция; промяна на slider не unmute-ва микрофона. Настройките
+на widgets остават в Room schema 3 без destructive migration. Android 0.7.0
+разпознава липсващите media/audio capabilities на agent 0.6.0. Relay 0.5.1 остава
+непроменен и не интерпретира команди. Контролирани fixtures се използват за тестове;
+реални playback/audio операции и public media acceptance изискват owner review.
+Потребителят потвърди реално изпълнение на script през M3.3; това потвърждение не
+се представя като доказателство за други непроверени сценарии.
